@@ -7,7 +7,7 @@ from pathlib import Path
 class SSO(BaseHTTPRequestHandler):
     def do_GET(self):
         t = self.headers.get("Cookie", "").removeprefix("on4g_sso=")
-        b = json.dumps({"authenticated": t in ("amy", "bob", "carol", "dan", "eve"), "username": t, "role": "user"}).encode()
+        b = json.dumps({"authenticated": t in ("amy", "bob", "carol", "dan", "eve", "fay"), "username": t, "role": "user"}).encode()
         self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 
     def log_message(self, *a): pass
@@ -124,6 +124,24 @@ class T(unittest.TestCase):
         self.new("eve", name="d"); self.assertEqual(now(), "dacb"); call("PUT", "/api/order", "eve", {"ids": [ids[1], ids[0], ids[2], "x"]}); self.assertEqual(now(), "dbac")
         self.assertEqual(call("PUT", "/api/order", "bob", {"ids": ids})[0], 200); self.assertEqual(now(), "dbac"); self.assertEqual(call("PUT", "/api/order", "eve", {"ids": "x"})[0], 400)
         call("DELETE", "/api/docs/" + ids[2], "eve", {}); call("POST", "/api/trash/" + ids[2], "eve", {}); self.assertEqual(now(), "cdba")
+
+    def test_backup(self):
+        import backup
+        far, repo = tmp.name + "/far.git", st.repo("fay"); subprocess.run(["git", "init", "-q", "--bare", "-b", "main", far], check=True)
+        log = lambda: subprocess.run(["git", "-C", far, "log", "-p", "main"], capture_output=True, text=True).stdout
+        self.assertEqual(backup.backup(repo, far), "還沒有任何文件")
+        d, p = self.new("fay", name="甲", text="備份我"); e, q = self.new("fay", name="乙", text="刪掉我")
+        self.assertEqual(backup.backup(repo, far), "已推上最新版本"); self.assertEqual(backup.backup(repo, far), "已是最新"); self.assertIn("刪掉我", log())
+        call("DELETE", q, "fay", {}); call("DELETE", q.replace("docs", "trash"), "fay", {}); backup.backup(repo, far); self.assertNotIn("刪掉我", log()); self.assertIn("備份我", log())
+        self.assertFalse((repo / "rebuilt").exists()); self.new("fay", name="丙", text="再來"); self.assertEqual(backup.backup(repo, far), "已推上最新版本")
+        good = log(); st.rebuild("fay"); (repo / "rebuilt").unlink(); st.git_commit("fay", "x", 5, [("x", b"x")])  # 不明原因歷史不同
+        subprocess.run(["git", "-C", str(repo), "update-ref", "refs/heads/main", subprocess.run(["git", "-C", str(repo), "rev-parse", "main~2"], capture_output=True, text=True).stdout.strip()], check=True); st.git_commit("fay", "y", 6, [("y", b"y")])
+        with self.assertRaisesRegex(RuntimeError, "對不上"): backup.backup(repo, far)
+        self.assertEqual(log(), good)
+        st.rebuild("fay"); 
+        for r in call("GET", "/api/docs", "fay")[1]: call("DELETE", "/api/docs/" + r["id"], "fay", {}); call("DELETE", "/api/trash/" + r["id"], "fay", {})
+        backup.backup(repo, far); self.assertNotIn("備份我", log()); self.assertIn("目前沒有文件", log())
+        self.new("fay", text="重新開始"); (repo / "rebuilt").touch(); backup.backup(repo, far); self.assertIn("重新開始", log())
 
     def test_interrupted_rebuild(self):
         d, p = self.new("dan", text="中斷"); r = st.repo("dan"); r.rename(r.with_suffix(".old")); (st.repos / "rebuild-x").mkdir()

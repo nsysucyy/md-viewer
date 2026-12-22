@@ -1,0 +1,22 @@
+[Unit]
+Description=md.on4g.org 文件每天備份到私人 GitHub repo
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# 和 on4g-md 同一個身分，不用 root 去碰使用者的 repo；網站本身連不出去，也拿不到這把金鑰
+DynamicUser=yes
+User=on4g-md
+StateDirectory=on4g-md
+Environment=MD_DB=/var/lib/on4g-md/md.sqlite PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=/etc/on4g-md-backup.env
+LoadCredential=key:/etc/on4g-md-backup.key
+ExecStart=/usr/bin/python3 /opt/on4g-md/backup.py
+TimeoutStartSec=10min
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=512M

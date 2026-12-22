@@ -152,8 +152,9 @@ class Store:
         rows = self.run("SELECT * FROM versions WHERE owner=? ORDER BY seq", user)
         tmp = Path(tempfile.mkdtemp(prefix="rebuild-", dir=self.repos))
         try:
+            git("init", "-q", "--bare", "-b", "main", str(tmp))
+            (tmp / "rebuilt").touch()  # 告訴備份：歷史是刻意改寫的，可以蓋掉遠端
             if rows:
-                git("init", "-q", "--bare", "-b", "main", str(tmp))
                 ids = list(dict.fromkeys(r["blob"] for r in rows if r["blob"]))
                 raw, pos, data = git("-C", str(d), "cat-file", "--batch", data="\n".join(ids).encode() + b"\n").stdout, 0, {}
                 for i in ids:
@@ -176,8 +177,7 @@ class Store:
             old = d.with_suffix(".old")
             if d.exists():
                 d.rename(old)
-            if rows:
-                tmp.rename(d)
+            tmp.rename(d)
             shutil.rmtree(old, ignore_errors=True)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
