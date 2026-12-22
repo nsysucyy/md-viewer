@@ -29,6 +29,7 @@ const SAMPLE = {path: '使用說明.md', text: `# 使用說明
 - **版本紀錄**：看每一版改了什麼，隨時可以還原
 - **兩台裝置一起改**：改不同段會自動合在一起，改到同一段才問你
 - **排順序**：在「我的文件」按住左邊的六個點，上下拖
+- **修改建議**：分享時可以開放別人提出修改，你看過再決定要不要合併
 - **分享**：平常只有你看得到，要給別人看再建立連結，隨時可以收回
 
 ## 看文件的時候
@@ -69,7 +70,7 @@ const copy = t => navigator.clipboard.writeText(t).then(() => say('已複製'), 
 const nav = on => { document.body.classList.toggle('nav', on); $('#menu').setAttribute('aria-expanded', on); };
 const keyOf = f => f.id ? 'id:' + f.id : f.key, now = () => [...files, ...cloud].find(f => keyOf(f) === cur);
 // sessionStorage：關掉分頁就清掉（公用電腦也安全）；登入來回跳轉時內容還在
-const save = () => { if (shared) return true; Visual.flush(); try { sessionStorage.setItem(KEY, JSON.stringify({files, drafts: cloud.filter(f => f.dirty), owner, cur, editing, mode})); return true; } catch { return false; } };
+const save = () => { if (shared) return keepAsk(); Visual.flush(); try { sessionStorage.setItem(KEY, JSON.stringify({files, drafts: cloud.filter(f => f.dirty), owner, cur, editing, mode})); return true; } catch { return false; } };
 const isMd = p => /\.(md|markdown|mdown|mkd|mdx|txt)$/i.test(p), isPic = p => /\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i.test(p);
 
 // 相對路徑：先照所在資料夾找，再從專案根目錄找，最後只比檔名
@@ -89,9 +90,10 @@ function render() {
   const src = editing && mode === 'source';
   $('#start').hidden = !!f; $('#doc').hidden = !f;
   document.body.classList.toggle('editing', editing); document.body.classList.toggle('split', src); if (!src) document.body.classList.remove('prev');
-  for (const [id, on] of [['path', !editing], ['name', editing], ['src', !editing], ['copy', !editing], ['edit', !editing && !shared], ['share', !!me && !shared], ['log', !!f?.id && !shared], ['done', editing], ['save', editing], ['tools', editing], ['ed', src]]) $('#' + id).hidden = !on;
+  for (const [id, on] of [['path', !editing || shared], ['name', editing && !shared], ['src', !editing], ['copy', !editing], ['edit', !editing && (!shared || askable()), ], ['quit', editing && shared], ['sendask', editing && shared], ['share', !!me && !shared], ['log', !!f?.id && !shared], ['done', editing && !shared], ['save', editing && !shared], ['tools', editing], ['ed', src]]) $('#' + id).hidden = !on;
   label(); $('#src').setAttribute('aria-pressed', raw);
   if (f && editing && $('#name').value !== f.path) $('#name').value = f.path;
+  $('#edit').textContent = shared ? A.asks[0]?.state === 'open' ? '繼續改' : '提出修改' : '編輯'; note();
   document.title = f && shared ? f.path : 'Markdown 瀏覽器';
   body(); list(); stat();
   if (f && editing) { if (mode === 'source' && ed.value !== f.text) ed.value = f.text; mark(); }
@@ -192,7 +194,7 @@ function list() {
     for (const f of all) {
       const n = q ? count(f.text || '', q) + count(f.path, q) : 0; if (q && !n) continue;
       const on = keyOf(f) === cur, row = el('div', 'file' + (on ? ' on' : '')), b = el('button', 'open', f.path.split('/').pop()), d = el('button', 'del', '✕');
-      const sub = [f.path.split('/').slice(0, -1).join('/'), f.dirty ? '未儲存' : mine && !f.saved && '草稿', mine && f.shared && '分享中', mine && new Date(f.updated * 1000).toLocaleDateString('zh-TW'), q && n + ' 處'].filter(Boolean).join(' · ');
+      const sub = [f.path.split('/').slice(0, -1).join('/'), f.dirty ? '未儲存' : mine && !f.saved && '草稿', mine && f.asks > 0 && f.asks + ' 個修改建議', mine && f.shared && '分享中', mine && new Date(f.updated * 1000).toLocaleDateString('zh-TW'), q && n + ' 處'].filter(Boolean).join(' · ');
       if (sub) b.append(el('small', '', sub));
       if (on) b.setAttribute('aria-current', 'true');
       b.onclick = () => { open(keyOf(f)); if (!query()) nav(false); };
@@ -207,7 +209,7 @@ function list() {
     }
     if (!box.children.length) box.append(el('p', '', q ? '沒有符合的檔案' : '還沒有存任何文件'));
   }
-  $('#localbox').hidden = !files.length; $('#cloudbox').hidden = !me; $('#who').hidden = !me; $('#who').textContent = me || '';
+  $('#localbox').hidden = !files.length; $('#cloudbox').hidden = !me || shared; $('#who').hidden = !me; $('#who').textContent = me || '';
 }
 function outline() {
   const box = $('#toc'), min = Math.min(...heads.map(h => +h.tagName[1])); box.replaceChildren();
@@ -313,17 +315,17 @@ async function api(method, path = '', data, root = '/api/docs') {
 }
 function login() {
   if (!save() && !confirm('內容太大，登入回來後要重新打開檔案。要繼續嗎？')) { editing = false; return render(); }
-  going = true; location.href = 'https://sso.on4g.org/?redirect=' + encodeURIComponent(location.origin + '/');
+  going = true; location.href = 'https://sso.on4g.org/?redirect=' + encodeURIComponent(location.origin + (shared ? '/s/' + shared : '/'));
 }
 let going = false, late;
 $('#login').onclick = login;
-$('#edit').onclick = () => { editing = true; raw = false; if (!me) return login(); render(); save(); main.scrollTop = 0; if (!now().text) art.focus(); };
+$('#edit').onclick = () => { if (shared) startAsk(); editing = true; raw = false; if (!me) return login(); render(); save(); main.scrollTop = 0; if (!now().text) art.focus(); };
 const setMode = m => { if (mode === m) return; Visual.stop(); mode = m; render(); main.scrollTop = 0; save(); };
 $('#mv').onclick = () => setMode('visual'); $('#ms').onclick = () => setMode('source');
 $('#done').onclick = () => { Visual.flush(); const f = now(); editing = false; render(); main.scrollTop = 0; save(); if (f.dirty || f.id && !f.saved) push(f, true); };
 $('#view').onclick = () => { $('#view').setAttribute('aria-pressed', document.body.classList.toggle('prev')); };
 const mark = () => {
-  const f = now(), b = $('#save'); const kept = !!f.id && !f.dirty && f.saved; b.disabled = busy === 2 || kept; b.textContent = busy === 2 ? '儲存中' : kept ? '已儲存' : '儲存'; stat();
+  const f = now(), b = $('#save'); $('#sendask').disabled = !f.dirty; const kept = !!f.id && !f.dirty && f.saved; b.disabled = busy === 2 || kept; b.textContent = busy === 2 ? '儲存中' : kept ? '已儲存' : '儲存'; stat();
   $('#mv').setAttribute('aria-pressed', mode === 'visual'); $('#ms').setAttribute('aria-pressed', mode === 'source');
 };
 const soon = (f, fn) => { f.dirty = true; mark(); auto(f); clearTimeout(late); late = setTimeout(() => { if (now() === f) fn?.(); list(); save(); }, 250); };
@@ -333,8 +335,8 @@ ed.onkeydown = e => { if (e.key === 'Tab' && !e.shiftKey && !e.isComposing) { e.
 // 存檔一次只跑一個，排隊來：commit＝記成一個版本，否則只是自動存草稿
 let busy = 0, queue = Promise.resolve(), autoT, since = 0, trouble = '';
 const push = (f, commit, label) => queue = queue.then(() => send(f, commit, label)).catch(e => { console.error(e); return false; });
-const store = () => { const f = now(); if (!f || !editing) return; Visual.flush(); if (!me) return login(); f.hold = false; return push(f, true); };
-function auto(f) { // 停筆 3 秒就存；一直打也最多 20 秒存一次
+const store = () => { const f = now(); if (!f || !editing) return; Visual.flush(); if (shared) return $('#sendask').click(); if (!me) return login(); f.hold = false; return push(f, true); };
+function auto(f) { if (shared) return; // 停筆 3 秒就存；一直打也最多 20 秒存一次
   since ||= Date.now(); clearTimeout(autoT);
   autoT = setTimeout(() => { if (Visual.busy) return auto(f); since = 0; if (f.dirty && !f.hold && me) push(f, false); }, Math.max(0, Math.min(3000, since + 20000 - Date.now())));
 }
@@ -391,9 +393,9 @@ async function combine(f) {
   }
   return false;
 }
-const clash = parts => new Promise(done => {
-  const box = $('#cparts'); box.replaceChildren();
-  for (const p of parts || []) for (const [k, t] of [['這裡', p.mine], ['另一邊', p.theirs]]) { const d = el('div', 'part'); d.append(el('b', '', k), el('p', '', t.trim() || '（刪掉了）')); box.append(d); }
+const clash = (parts, names = ['這裡', '另一邊'], why = '這份文件在別的地方也改過。其他段落已經合好，只剩下面這裡要你決定。') => new Promise(done => {
+  const box = $('#cparts'); box.replaceChildren(); $('#clash p').textContent = why; $('#clash [data-p=mine]').textContent = '用' + names[0] + '的'; $('#clash [data-p=theirs]').textContent = '用' + names[1] + '的';
+  for (const p of parts || []) for (const [k, t] of [[names[0], p.mine], [names[1], p.theirs]]) { const d = el('div', 'part'); d.append(el('b', '', k), el('p', '', t.trim() || '（刪掉了）')); box.append(d); }
   const c = $('#clash'); let pick = ''; c.onclick = e => { const b = e.target.closest('[data-p]'); if (b) { pick = b.dataset.p; c.close(); } };
   c.onclose = () => done(pick); c.showModal(); c.scrollTop = 0;
 });
@@ -412,12 +414,12 @@ function swap(f, text) {
 }
 async function fresh(f) { // 拿最新的；這段時間開始打字就算了，存檔時會合併
   const d = await api('GET', '/' + f.id); if (f.dirty) return;
-  const changed = f.text != null && f.text !== d.text; Object.assign(f, {rev: d.rev, updated: d.updated, saved: d.saved, shared: d.shared, base: d.text, baseName: d.name, path: d.name});
+  f.asks = d.asks ?? f.asks; const changed = f.text != null && f.text !== d.text; Object.assign(f, {rev: d.rev, updated: d.updated, saved: d.saved, shared: d.shared, base: d.text, baseName: d.name, path: d.name});
   if (changed) swap(f, d.text); else f.text = d.text;
 }
 document.addEventListener('visibilitychange', () => {
   const f = now(); if (!me || !f || shared) return;
-  if (document.hidden) { Visual.flush(); if (f.dirty && !f.hold && editing) push(f, false); } else if (f.id && !f.dirty) fresh(f).then(() => { list(); if (editing) mark(); }, () => {});
+  if (document.hidden) { Visual.flush(); if (f.dirty && !f.hold && editing) push(f, false); } else if (f.id && !f.dirty) fresh(f).then(() => { list(); note(); if (editing) mark(); }, () => {});
 });
 addEventListener('online', () => { const f = now(); if (f?.dirty && !f.hold && editing) push(f, false); });
 $('#save').onclick = store;
@@ -506,11 +508,13 @@ async function pick(v) {
 function hdraw() {
   $('#hdiff').setAttribute('aria-pressed', !H.full); $('#hfull').setAttribute('aria-pressed', !!H.full);
   const box = $('#hdoc'); box.replaceChildren(); box.scrollTop = 0;
-  if (H.full) { box.append(piece(H.d.text)); return; }
-  const first = H.v === H.all.at(-1), parts = first ? [{t: '+', a: [H.d.text]}] : compare(blocks(H.d.before), blocks(H.d.text));
-  if (first) box.append(el('p', 'wait', '這是第一版，整份都是新的。'), piece(H.d.text));
-  else if (!parts.some(p => p.t !== '=')) box.append(el('p', 'wait', H.all[H.all.indexOf(H.v) + 1].name !== H.v.name ? '只改了檔名，現在叫「' + H.v.name + '」。' : '內容和前一版一樣。'));
-  else parts.forEach((p, i) => {
+  if (H.full) return box.append(piece(H.d.text));
+  if (H.v === H.all.at(-1)) box.append(el('p', 'wait', '這是第一版，整份都是新的。'), piece(H.d.text));
+  else diff(box, H.d.before, H.d.text, H.all[H.all.indexOf(H.v) + 1].name !== H.v.name ? '只改了檔名，現在叫「' + H.v.name + '」。' : '內容和前一版一樣。');
+}
+function diff(box, before, text, same) {
+  const parts = compare(blocks(before), blocks(text)); if (!parts.some(p => p.t !== '=')) return box.append(el('p', 'wait', same));
+  parts.forEach((p, i) => {
     if (p.t === '=') { const n = p.a.length, show = i ? 1 : 0, tail = i < parts.length - 1 ? 1 : 0; if (n <= show + tail + 1) { box.append(piece(p.a.join('\n\n'))); return; }
       if (show) box.append(piece(p.a[0])); const b = el('button', 'fold', `中間 ${n - show - tail} 段沒有改`); b.onclick = () => b.replaceWith(piece(p.a.slice(show, n - tail).join('\n\n'))); box.append(b); if (tail) box.append(piece(p.a.at(-1))); return; }
     const d = el('div', p.t === '-' ? 'gone' : 'new'); d.setAttribute('aria-label', p.t === '-' ? '刪掉的' : '新增的'); d.append(piece(p.a.join('\n\n'))); box.append(d);
@@ -560,27 +564,93 @@ $('#hback2').onclick = async () => {
 let S = null, days = 30;
 const until = t => t ? new Date(t * 1000).toLocaleDateString('zh-TW', {year: 'numeric', month: 'long', day: 'numeric'}) + ' 到期' : '不會到期';
 $('#share').onclick = async () => {
-  const f = now(); Visual.flush(); S = {f, token: null}; days = 30;
+  const f = now(); Visual.flush(); S = {f, token: null, edit: false}; days = 30;
   if (f.id) try { Object.assign(S, await api('GET', '/' + f.id + '/share')); } catch (e) { return say(e.message); }
   if (S.token) days = !S.until ? 0 : null;
   sdraw(); $('#sharebox').showModal(); (S.token ? $('#scopy') : $('#son')).focus();
 };
 function sdraw() {
   const on = !!S.token, f = S.f;
-  $('#sinfo').textContent = on ? '拿到連結的人不用登入就能看，但不能改。' + until(S.until) + '。' : '現在只有你看得到。建立連結後，拿到連結的人不用登入就能看，但不能改。';
+  $('#sinfo').textContent = on ? '拿到連結的人不用登入就能看，' + (S.edit ? '想改要先提出，由你決定。' : '但不能改。') + until(S.until) + '。' : '現在只有你看得到。建立連結後，拿到連結的人不用登入就能看，但不能改。';
   $('#surl').hidden = !on; $('#slink').value = on ? location.origin + '/s/' + S.token : ''; $('#sdl').textContent = on ? '改期限（從今天重新算）' : '連結可以用多久';
   $('#snote').textContent = on ? f.dirty || !f.saved ? '你有還沒儲存的修改，按「儲存」後對方才看得到。' : '對方看到的是你最後儲存的版本，看不到版本紀錄。' : f.id ? '會先儲存現在的內容。' : '會先存到你的「我的文件」。';
-  $('#son').hidden = on; $('#soff').hidden = !on;
+  $('#son').hidden = on; $('#soff').hidden = !on; $('#sedit').checked = S.edit; $('#sasks').hidden = !on;
   for (const b of $('#sdays').children) b.setAttribute('aria-pressed', days === +b.dataset.d);
 }
-async function shareSet(on) {
+async function shareSet(on, more = {}) {
   const {f} = S; if (on && !S.token) { f.hold = false; if (!await push(f, true)) return say('還沒存好，沒有建立連結'); }
-  try { Object.assign(S, await api('PUT', '/' + f.id + '/share', {on, days: days || null})); f.shared = !!S.token; if (!on) days = 30; sdraw(); list(); return true; } catch (e) { say(e.message); }
+  try { Object.assign(S, await api('PUT', '/' + f.id + '/share', {on, edit: S.edit, ...(S.token ? {} : {days: days || null}), ...more})); f.shared = !!S.token; if (!on) days = 30; sdraw(); list(); return true; } catch (e) { say(e.message); }
 }
 $('#son').onclick = async () => { $('#son').disabled = true; await shareSet(true); $('#son').disabled = false; };
 $('#soff').onclick = async () => { if (await shareSet(false)) say('已收回，原本的連結打不開了'); };
-$('#sdays').onclick = async e => { const b = e.target.closest('[data-d]'); if (!b) return; days = +b.dataset.d; if (S.token) { if (await shareSet(true)) say('期限已更新'); } else sdraw(); };
+$('#sdays').onclick = async e => { const b = e.target.closest('[data-d]'); if (!b) return; days = +b.dataset.d; if (S.token) { if (await shareSet(true, {days: days || null})) say('期限已更新'); } else sdraw(); };
+$('#sedit').onchange = async () => { S.edit = $('#sedit').checked; if (!S.token) return; if (!await shareSet(true)) { S.edit = !S.edit; sdraw(); } };
+$('#sasks').onclick = () => { $('#sharebox').close(); openAsks(S.f); };
 $('#scopy').onclick = () => copy($('#slink').value); $('#slink').onfocus = e => e.target.select();
+
+// ---- 修改建議：提的那一邊（分享頁）----
+let A = {own: false, edit: false, seq: 0, asks: [], text: ''};
+const ASK = () => KEY + '-ask-' + shared, askable = () => A.edit && !A.own;
+// 草稿只放這個分頁：登入跳轉、重新整理都還在，關掉就清掉
+const keepAsk = () => { const f = now(); Visual.flush(); try { f && editing ? sessionStorage.setItem(ASK(), JSON.stringify({text: f.dirty ? f.text : null, seq: f.seq, who: me})) : sessionStorage.removeItem(ASK()); return true; } catch { return false; } };
+function startAsk() { // 之前送過、還沒處理的，就接著那份改
+  const f = now(), o = A.asks[0]; if (editing) return; f.seq = A.seq; if (o?.state === 'open') { f.text = o.text; f.seq = o.seq; } f.from = f.text;
+}
+function stopAsk() { const f = now(); Visual.stop(); vis = null; editing = false; f.dirty = false; f.text = A.text; render(); save(); main.scrollTop = 0; }
+$('#quit').onclick = () => { if (now().dirty && !confirm('放棄這次的修改嗎？')) return; stopAsk(); };
+$('#sendask').onclick = () => { Visual.flush(); const f = now(); if (!f.dirty || f.text === f.from) return say('還沒有改任何地方'); if (!me) return login(); $('#snotein').value = A.asks[0]?.state === 'open' ? A.asks[0].note : ''; $('#sendbox').showModal(); };
+$('#sno').onclick = () => $('#sendbox').close();
+$('#snotein').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('#sgo').click(); } };
+$('#sgo').onclick = async () => {
+  const f = now(); $('#sgo').disabled = true;
+  try { Object.assign(A, await api('PUT', '/' + shared + '/ask', {seq: f.seq, text: f.text, note: $('#snotein').value}, '/api/share')); $('#sendbox').close(); stopAsk(); say('已送出，等作者看過'); }
+  catch (e) { if (e.status === 401) { $('#sendbox').close(); if (confirm('登入過期了，要重新登入嗎？修改會留著。')) login(); } else say(e.message); }
+  $('#sgo').disabled = false;
+};
+function note() { // 文件上方的一條提示
+  const box = $('#note'), f = now(), p = box.firstElementChild, act = box.lastElementChild, btn = (t, fn) => { const b = el('button', '', t); b.onclick = fn; act.append(b); }; act.replaceChildren(); box.hidden = true;
+  if (!f || editing) return;
+  if (!shared) { if (me && f.asks > 0) { p.textContent = `有 ${f.asks} 個修改建議等你看`; btn('看建議', () => openAsks(f)); box.hidden = false; } return; }
+  const a = A.asks[0]; if (!a || a.state === 'withdrawn') return;
+  const said = a.reply ? '作者說：「' + a.reply + '」' : '';
+  p.textContent = {open: '你的修改已送出，等作者看過。下面還是原本的內容。', merged: '你的修改已經合併了。' + said, closed: '這次的修改沒有被採用。' + said}[a.state]; box.hidden = false;
+  if (a.state === 'open') btn('撤回', async () => { if (!confirm('撤回這次的修改嗎？')) return; try { Object.assign(A, await api('DELETE', '/' + shared + '/ask', {}, '/api/share')); render(); say('已撤回'); } catch (e) { say(e.message); } });
+}
+// ---- 修改建議：作者這一邊 ----
+let Q = null; // {f, all, a, d}
+async function openAsks(f, stay) {
+  Visual.flush(); if (f.dirty && !f.hold) await push(f, false);
+  try { Q = {f, all: await api('GET', '/' + f.id + '/asks')}; } catch (e) { return say(e.message); }
+  f.asks = Q.all.filter(a => a.state === 'open').length; list(); note();
+  $('#asks').classList.remove('show'); $('#aview').classList.add('none'); alist(); if (!$('#asks').open) $('#asks').showModal();
+  const one = Q.all.find(a => a.state === 'open'); if (one && (innerWidth > 760 || f.asks === 1 && !stay)) pickAsk(one);
+}
+function alist() {
+  const box = $('#alist'); box.replaceChildren(); if (!Q.all.length) box.append(el('p', '', '還沒有人提出修改。'));
+  for (const a of Q.all) { const b = el('button', a === Q.a ? 'on' : '', a.author); if (a.state === 'open') b.classList.add('named'); b.append(el('small', '', [{open: '等你看', merged: '已合併', closed: '沒有採用'}[a.state], when(a.at)].join('，'))); if (a.note) b.append(el('small', '', a.note)); b.onclick = () => a.state === 'open' ? pickAsk(a) : say(a.state === 'merged' ? '已經合併，改了什麼可以看「版本紀錄」' : '這個建議沒有採用'); box.append(b); }
+}
+async function pickAsk(a) {
+  const q = Q; q.a = a; alist(); $('#asks').classList.add('show'); $('#aview').classList.remove('none'); $('#areply').value = ''; $('#ayes').disabled = $('#ano').disabled = true;
+  const i = $('#ainfo'); i.replaceChildren(el('b', '', a.author), ' ' + when(a.at) + (a.note ? '：' + a.note : '')); $('#adoc').replaceChildren(el('p', 'wait', '讀取中'));
+  try {
+    const d = await api('GET', '/' + q.f.id + '/asks/' + a.id); if (Q !== q || q.a !== a) return; a.at = d.at;
+    if (d.conflicts) i.append(el('br'), el('span', 'warn', '你後來也改到同一段，合併時會問你要留哪一邊。'));
+    const box = $('#adoc'); box.replaceChildren(); box.scrollTop = 0; diff(box, d.before, d.text, '這些修改已經在文件裡了。'); $('#ayes').disabled = $('#ano').disabled = false;
+  } catch (e) { say(e.message); openAsks(q.f, true); }
+}
+$('#aback').onclick = () => $('#asks').classList.remove('show');
+async function endAsk(yes) {
+  const {f, a} = Q, reply = $('#areply').value; $('#ayes').disabled = $('#ano').disabled = true;
+  try {
+    if (yes) {
+      Visual.flush(); if (f.dirty) { f.hold = false; if (!await push(f, false)) { say('你自己的修改還沒存好，先不合併'); $('#ayes').disabled = $('#ano').disabled = false; return; } }
+      for (let prefer; ;) { const r = await api('POST', '/' + f.id + '/asks/' + a.id, {at: a.at, prefer, reply}); if (!r.conflicts) break; prefer = await clash(r.parts, ['你', '對方'], '其他段落可以直接合併，只剩下面這裡你們兩個都改過。'); if (!prefer) { $('#ayes').disabled = $('#ano').disabled = false; return; } }
+      await fresh(f); say('已合併，想反悔可以從「版本紀錄」還原');
+    } else { await api('DELETE', '/' + f.id + '/asks/' + a.id, {reply}); say('已回覆不採用'); }
+  } catch (e) { say(e.message); }
+  await openAsks(f, true); if (!f.asks) $('#asks').close(); if (editing) mark();
+}
+$('#ayes').onclick = () => endAsk(true); $('#ano').onclick = () => endAsk(false);
 
 // ---- 最近刪除 ----
 $('#btrash').onclick = async () => { nav(false); if (await tdraw()) $('#trash').showModal(); };
@@ -605,7 +675,11 @@ async function start() {
   const k = /^\/s\/([\w-]{24})$/.exec(location.pathname);
   if (k) { // 別人分享的文件：只看，不碰這個分頁原本的東西
     shared = k[1]; document.body.classList.add('shared'); try { size(0, +localStorage.getItem(KEY + '-fs') || 17); } catch {}
-    try { const d = await api('GET', '/' + shared, undefined, '/api/share'); files = [{key: 'share', path: d.name, text: d.text}]; cur = 'share'; render(); $('#path').append(el('small', '', when(d.updated) + ' 更新')); }
+    try { const d = await api('GET', '/' + shared, undefined, '/api/share'); files = [{key: 'share', path: d.name, text: d.text}]; cur = 'share'; Object.assign(A, {edit: d.edit, seq: d.seq, text: d.text});
+      if (d.edit) try { me = (await (await fetch('/api/me')).json()).user; if (me) Object.assign(A, await api('GET', '/' + shared + '/ask', undefined, '/api/share')); } catch {}
+      let w; try { w = JSON.parse(sessionStorage.getItem(ASK())); } catch {}
+      if (w && me && askable() && (!w.who || w.who === me)) { startAsk(); if (w.text != null) Object.assign(files[0], {text: w.text, seq: w.seq, dirty: true}); editing = true; } // 登入回來，接著改
+      render(); $('#path').append(el('small', '', when(d.updated) + ' 更新')); }
     catch (e) { render(); $('#start').replaceChildren(el('h2', '', e.status === 404 ? '這個連結打不開了' : '現在打不開'), el('p', '', e.status === 404 ? '可能已經收回或過期，請向分享的人要新的連結。' : e.message)); }
     return;
   }

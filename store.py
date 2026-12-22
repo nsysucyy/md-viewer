@@ -6,7 +6,7 @@ versions 表記著每一版的 blob，所以整個 repo 隨時能重建：永久
 import hashlib, os, re, secrets, shutil, sqlite3, subprocess, tempfile, threading, time
 from pathlib import Path
 
-MAX_DOCS, IDLE = 500, 600
+MAX_DOCS, IDLE, MAX_ASKS = 500, 600, 50
 ENV = {"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": "/nonexistent", "LC_ALL": "C.UTF-8", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
 WHO = "md.on4g.org <noreply@md.on4g.org>"
 
@@ -62,7 +62,7 @@ class Store:
         c.execute("""CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL,
                      text TEXT NOT NULL, rev INTEGER NOT NULL, updated INTEGER NOT NULL)""")
         have = {r["name"] for r in c.execute("PRAGMA table_info(docs)")}
-        for col in ("path TEXT", "deleted INTEGER", "share TEXT", "share_until INTEGER", "head TEXT", "pos INTEGER"):  # head＝最後一版的 blob
+        for col in ("path TEXT", "deleted INTEGER", "share TEXT", "share_until INTEGER", "head TEXT", "pos INTEGER", "share_edit INTEGER"):  # head＝最後一版的 blob
             if col.split()[0] not in have:
                 c.execute("ALTER TABLE docs ADD COLUMN " + col)
         # 我的文件的順序：pos 小的在上面。舊資料照最近更新排一次，之後只有使用者自己拖才會動
@@ -74,6 +74,10 @@ class Store:
         c.execute("""CREATE TABLE IF NOT EXISTS versions(seq INTEGER PRIMARY KEY AUTOINCREMENT, doc TEXT NOT NULL, owner TEXT NOT NULL,
                      name TEXT NOT NULL, path TEXT NOT NULL, blob TEXT NOT NULL, at INTEGER NOT NULL, label TEXT NOT NULL DEFAULT '')""")
         c.execute("CREATE INDEX IF NOT EXISTS versions_doc ON versions(doc, seq)")
+        # 別人提的修改建議。每人每份文件同時只有一個 open，再送一次就是更新它；結束後不留內容，只留結果
+        c.execute("""CREATE TABLE IF NOT EXISTS asks(id INTEGER PRIMARY KEY AUTOINCREMENT, doc TEXT NOT NULL, author TEXT NOT NULL, seq INTEGER NOT NULL,
+                     base TEXT NOT NULL, text TEXT NOT NULL, note TEXT NOT NULL, state TEXT NOT NULL, reply TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL)""")
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS asks_open ON asks(doc, author) WHERE state='open'")
         for d in self.repos.glob("*.old"):  # 重建到一半被中斷：新的還沒就位就換回舊的
             d.with_suffix(".git").exists() or d.rename(d.with_suffix(".git"))
         for d in [*self.repos.glob("*.old"), *self.repos.glob("rebuild-*")]:
@@ -198,7 +202,8 @@ class Store:
         return o
 
     def list(self, user, deleted=False):
-        return [self.info(r) for r in self.run("SELECT * FROM docs WHERE owner=? AND (deleted IS NOT NULL)=? ORDER BY CASE WHEN deleted IS NULL THEN pos ELSE -deleted END, id", user, deleted)]
+        n = {r["doc"]: r["n"] for r in self.run("SELECT a.doc, COUNT(*) n FROM asks a JOIN docs d ON d.id=a.doc WHERE d.owner=? AND a.state='open' GROUP BY a.doc", user)}
+        return [self.info(r) | {"asks": n.get(r["id"], 0)} for r in self.run("SELECT * FROM docs WHERE owner=? AND (deleted IS NOT NULL)=? ORDER BY CASE WHEN deleted IS NULL THEN pos ELSE -deleted END, id", user, deleted)]
 
     def order(self, user, ids):
         """照 ids 重排；ids 沒提到的（別台剛新增的）留在原位。"""
@@ -236,26 +241,28 @@ class Store:
                     warn = "內容已存好，但版本紀錄沒記到，稍後會自動再試"
             return self.info(self.get(user, did)) | ({"warn": warn} if warn else {})
 
+    @staticmethod
+    def three(mine, base, theirs, prefer=None):
+        """三方合併。撞到同一段又沒說留誰的，就回傳撞到的地方。"""
+        with tempfile.TemporaryDirectory() as t:
+            for n, s in (("mine", mine), ("base", base), ("theirs", theirs)):
+                Path(t, n).write_bytes(s.encode())
+            x = git("merge-file", "-p", "-q", *([{"mine": "--ours", "theirs": "--theirs"}[prefer]] if prefer in ("mine", "theirs") else []),
+                    "--marker-size=31", f"{t}/mine", f"{t}/base", f"{t}/theirs", ok=range(128))
+        text, out = x.stdout.decode(), {"conflicts": x.returncode, "text": None}
+        mark = re.compile(r"^<{31} [^\n]*\n(.*?)^={31}\r?\n(.*?)^>{31} [^\n]*(?:\n|\Z)", re.S | re.M)
+        if not x.returncode:
+            return out | {"text": text}
+        if prefer == "both":
+            line = re.compile(r"\s*([-*+|>]|\d+[.)])")  # 清單、表格、引用接著放就好；一般段落中間要空一行，不然會黏成一段
+            return {"conflicts": 0, "text": mark.sub(lambda m: m[1] + ("" if not m[1].strip() or not m[2].strip() or line.match(m[1]) and line.match(m[2]) else "\n") + m[2], text)}
+        return out | {"parts": [{"mine": a[:600], "theirs": b[:600]} for a, b in mark.findall(text)[:5]]}
+
     def merge(self, user, did, base, mine, prefer):
         with self.lock(user):
             r = self.get(user, did)
             self.version(user, did)  # 先把另一台的內容記成一版，怎麼合都找得回來
-            with tempfile.TemporaryDirectory() as t:
-                for n, s in (("mine", mine), ("base", base), ("theirs", r["text"])):
-                    Path(t, n).write_bytes(s.encode())
-                x = git("merge-file", "-p", "-q", *([{"mine": "--ours", "theirs": "--theirs"}[prefer]] if prefer in ("mine", "theirs") else []),
-                        "--marker-size=31", f"{t}/mine", f"{t}/base", f"{t}/theirs", ok=range(128))
-            out = {"conflicts": x.returncode, "text": None, "rev": r["rev"], "name": r["name"], "theirs": r["text"]}
-            mark = re.compile(r"^<{31} [^\n]*\n(.*?)^={31}\r?\n(.*?)^>{31} [^\n]*(?:\n|\Z)", re.S | re.M)
-            if x.returncode and prefer == "both":
-                line = re.compile(r"\s*([-*+|>]|\d+[.)])")  # 清單、表格、引用接著放就好；一般段落中間要空一行，不然會黏成一段
-                out |= {"conflicts": 0, "text": mark.sub(lambda m: m[1] + ("" if not m[1].strip() or not m[2].strip() or line.match(m[1]) and line.match(m[2]) else "\n") + m[2], x.stdout.decode())}
-            elif x.returncode:
-                parts = mark.findall(x.stdout.decode())
-                out["parts"] = [{"mine": a[:600], "theirs": b[:600]} for a, b in parts[:5]]
-            else:
-                out["text"] = x.stdout.decode()
-            return out
+            return self.three(mine, base, r["text"], prefer) | {"rev": r["rev"], "name": r["name"], "theirs": r["text"]}
 
     def trash(self, user, did):
         with self.lock(user):
@@ -277,6 +284,7 @@ class Store:
         with self.lock(user):
             self.get(user, did, True)
             self.run("DELETE FROM versions WHERE doc=? AND owner=?", did, user)
+            self.run("DELETE FROM asks WHERE doc=?", did)
             self.rebuild(user)
             self.run("DELETE FROM docs WHERE id=? AND owner=?", did, user)
             self.run("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -299,26 +307,112 @@ class Store:
             raise Err(404, "找不到這一版")
 
     # ───── 分享 ─────
-    def share(self, user, did, on=None, days=None):
+    @staticmethod
+    def live(r):
+        return bool(r["share"]) and (not r["share_until"] or r["share_until"] > time.time())
+
+    def share(self, user, did, on=None, days="keep", edit=None):
+        """days：None 不限期、數字＝幾天、keep＝不改期限；edit：拿到連結的人能不能提修改建議。"""
         with self.lock(user):
             r = self.get(user, did)
             if on is False:
-                self.run("UPDATE docs SET share=NULL, share_until=NULL WHERE id=?", did)
+                self.run("UPDATE docs SET share=NULL, share_until=NULL, share_edit=NULL WHERE id=?", did)
             elif on:
                 if not r["head"]:
                     self.version(user, did)
-                live = r["share"] and (not r["share_until"] or r["share_until"] > time.time())  # 過期的連結不復活
-                self.run("UPDATE docs SET share=?, share_until=? WHERE id=?", r["share"] if live else secrets.token_urlsafe(18), int(time.time()) + days * 86400 if days else None, did)
+                live = self.live(r)  # 過期的連結不復活
+                until = (r["share_until"] if live else None) if days == "keep" else int(time.time()) + days * 86400 if days else None
+                ed = (r["share_edit"] if live else 0) if edit is None else int(edit)
+                self.run("UPDATE docs SET share=?, share_until=?, share_edit=? WHERE id=?", r["share"] if live else secrets.token_urlsafe(18), until, ed, did)
             r = self.get(user, did)
-            live = r["share"] and (not r["share_until"] or r["share_until"] > time.time())
-            return {"token": r["share"] if live else None, "until": r["share_until"] if live else None}
+            return {"token": r["share"], "until": r["share_until"], "edit": bool(r["share_edit"])} if self.live(r) else {"token": None, "until": None, "edit": False}
 
-    def shared(self, token):
-        r = self.one("SELECT * FROM docs WHERE share=? AND deleted IS NULL AND (share_until IS NULL OR share_until>?)", token, int(time.time()))
-        v = r and self.one("SELECT name,blob,at FROM versions WHERE doc=? AND blob<>'' ORDER BY seq DESC LIMIT 1", r["id"])
+    def by_token(self, token):
+        r = self.one("SELECT * FROM docs WHERE share=? AND deleted IS NULL", token)
+        v = r and self.live(r) and self.one("SELECT seq,name,blob,at FROM versions WHERE doc=? AND blob<>'' ORDER BY seq DESC LIMIT 1", r["id"])
         if not v:
             raise Err(404, "這個分享連結已經收回或過期")
-        return {"name": v["name"], "text": self.read(r["owner"], v["blob"]), "updated": v["at"]}
+        return r, v
+
+    def shared(self, token):
+        r, v = self.by_token(token)
+        return {"name": v["name"], "text": self.read(r["owner"], v["blob"]), "updated": v["at"], "edit": bool(r["share_edit"]), "seq": v["seq"]}
+
+    # ───── 修改建議（像 git 的 merge request）─────
+    def my_asks(self, user, token):
+        r, _ = self.by_token(token)
+        l = self.run("SELECT * FROM asks WHERE doc=? AND author=? ORDER BY id DESC LIMIT 5", r["id"], user)
+        return {"own": r["owner"] == user, "asks": [{k: a[k] for k in ("state", "note", "reply", "at", *(("text", "seq") if a["state"] == "open" else ()))} for a in l]}
+
+    def ask(self, user, token, seq, text, note):
+        r, _ = self.by_token(token)
+        with self.lock(r["owner"]):
+            r, _ = self.by_token(token)
+            if not r["share_edit"]:
+                raise Err(403, "這份文件沒有開放提出修改")
+            if r["owner"] == user:
+                raise Err(400, "這是你自己的文件，直接編輯就可以")
+            v = type(seq) is int and self.one("SELECT blob FROM versions WHERE doc=? AND seq=? AND blob<>''", r["id"], seq)
+            if not v:
+                raise Err(400, "原本的版本已經不在了，請重新整理再改一次")
+            base = self.read(r["owner"], v["blob"])
+            if base == text:
+                raise Err(400, "內容沒有任何修改")
+            now = int(time.time())
+            if not self.run("UPDATE asks SET seq=?, base=?, text=?, note=?, at=? WHERE doc=? AND author=? AND state='open'", seq, base, text, note, now, r["id"], user):
+                if not self.run("INSERT INTO asks(doc,author,seq,base,text,note,state,at) SELECT ?,?,?,?,?,?,'open',? WHERE (SELECT COUNT(*) FROM asks WHERE doc=? AND state='open')<?", r["id"], user, seq, base, text, note, now, r["id"], MAX_ASKS):
+                    raise Err(409, "這份文件的建議太多了，等作者處理完再送")
+
+    def end_ask(self, aid, state, reply=""):
+        self.run("UPDATE asks SET state=?, reply=?, base='', text='', at=? WHERE id=? AND state='open'", state, reply, int(time.time()), aid)
+
+    def unask(self, user, token):
+        r, _ = self.by_token(token)
+        a = self.one("SELECT id FROM asks WHERE doc=? AND author=? AND state='open'", r["id"], user)
+        if not a:
+            raise Err(404, "這個建議已經處理完了")
+        self.end_ask(a["id"], "withdrawn")
+
+    def count_asks(self, did):
+        return self.one("SELECT COUNT(*) n FROM asks WHERE doc=? AND state='open'", did)["n"]
+
+    def asks(self, user, did):
+        self.get(user, did)
+        return [dict(a) for a in self.run("SELECT id,author,note,state,reply,at FROM asks WHERE doc=? AND state<>'withdrawn' ORDER BY state<>'open', id DESC LIMIT 200", did)]
+
+    def open_ask(self, user, did, aid):
+        r = self.get(user, did)
+        a = self.one("SELECT * FROM asks WHERE id=? AND doc=? AND state='open'", aid, did)
+        if not a:
+            raise Err(404, "這個建議已經處理完或被撤回了")
+        return r, a
+
+    def view_ask(self, user, did, aid):
+        """合併後會變怎樣：before 是現在的內容。撞到同一段時，改給看對方原本改了什麼。"""
+        r, a = self.open_ask(user, did, aid)
+        m = self.three(r["text"], a["base"], a["text"])
+        return {"conflicts": m["conflicts"], "before": a["base"] if m["conflicts"] else r["text"], "text": a["text"] if m["conflicts"] else m["text"], "at": a["at"]}
+
+    def close_ask(self, user, did, aid, reply):
+        with self.lock(user):
+            self.open_ask(user, did, aid)
+            self.end_ask(aid, "closed", reply)
+
+    def merge_ask(self, user, did, aid, at, prefer, reply):
+        with self.lock(user):
+            r, a = self.open_ask(user, did, aid)
+            if a["at"] != at:
+                raise Err(409, "對方剛剛又改了這個建議，請再看一次", stale=True)
+            m = self.three(r["text"], a["base"], a["text"], prefer)
+            if m["conflicts"]:
+                return m
+            if len(m["text"].encode()) > 2_000_000:
+                raise Err(413, "合併後超過 2 MB，存不下")
+            self.version(user, did)  # 先記住合併前的樣子
+            self.run("UPDATE docs SET text=?, rev=rev+1, updated=? WHERE id=?", m["text"], int(time.time()), did)
+            self.version(user, did, f"合併 {a['author'][:40]} 的建議")
+            self.end_ask(aid, "merged", reply)
+            return {"conflicts": 0}
 
     # ───── 背景：停筆 10 分鐘的草稿記成一版 ─────
     def sweep(self, now=None):

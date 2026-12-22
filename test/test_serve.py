@@ -7,7 +7,7 @@ from pathlib import Path
 class SSO(BaseHTTPRequestHandler):
     def do_GET(self):
         t = self.headers.get("Cookie", "").removeprefix("on4g_sso=")
-        b = json.dumps({"authenticated": t in ("amy", "bob", "carol", "dan", "eve", "fay"), "username": t, "role": "user"}).encode()
+        b = json.dumps({"authenticated": t in ("amy", "bob", "carol", "dan", "eve", "fay", "fay2", "gus"), "username": t, "role": "user"}).encode()
         self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 
     def log_message(self, *a): pass
@@ -143,6 +143,28 @@ class T(unittest.TestCase):
         backup.backup(repo, far); self.assertNotIn("備份我", log()); self.assertIn("目前沒有文件", log())
         self.new("fay", text="重新開始"); (repo / "rebuilt").touch(); backup.backup(repo, far); self.assertIn("重新開始", log())
 
+    def test_asks(self):
+        d, p = self.new(text="一\n\n二\n\n三\n"); k = call("PUT", p + "/share", "amy", {"on": True, "days": 7})[1]; self.assertFalse(k["edit"]); s = "/api/share/" + k["token"]; u = s + "/ask"; seq = call("GET", s)[1]["seq"]
+        send = lambda who, t, n="": call("PUT", u, who, {"seq": seq, "text": t, "note": n}); asks = lambda: call("GET", p + "/asks", "amy")[1]
+        self.assertEqual(send("bob", "x")[0], 403); e = call("PUT", p + "/share", "amy", {"on": True, "edit": True})[1]; self.assertEqual((e["token"], e["until"], e["edit"]), (k["token"], k["until"], True))
+        self.assertEqual([send(None, "x")[0], send("amy", "x")[0], send("bob", "一\n\n二\n\n三\n")[0], call("PUT", u, "bob", {"seq": 999999, "text": "x"})[0], call("PUT", u, "bob", {"seq": "1", "text": "x"})[0]], [401, 400, 400, 400, 400])
+        o, _ = self.new("fay2", text="別人的"); other = call("GET", _ + "/versions", "fay2")[1][0]["seq"]; self.assertEqual(call("PUT", u, "bob", {"seq": other, "text": "x"})[0], 400)  # 不能拿別份文件當底
+        self.assertTrue(call("GET", u, "amy")[1]["own"]); self.assertEqual(send("bob", "一\n\n二\n\n三B\n", "錯字")[0], 200); self.assertEqual(send("bob", "一\n\n二\n\n三BB\n", "錯字2")[0], 200); self.assertEqual(send("dan", "一D\n\n二\n\n三\n")[0], 200)
+        self.assertEqual([(a["author"], a["note"]) for a in asks()], [("dan", ""), ("bob", "錯字2")]); self.assertEqual({x["id"]: x["asks"] for x in call("GET", "/api/docs", "amy")[1]}[d["id"]], 2); self.assertEqual(call("GET", s)[1]["text"], "一\n\n二\n\n三\n")
+        a, b = asks(); q = lambda x: f"{p}/asks/{x['id']}"
+        self.assertEqual([call(m, q(b), "bob", None if m == "GET" else {"at": b["at"]})[0] for m in ("GET", "POST", "DELETE")] + [call("GET", p + "/asks", "bob")[0]], [404] * 4)  # 提的人不能自己合併
+        call("PUT", p, "amy", self.D | {"text": "一A\n\n二\n\n三\n", "rev": 1})
+        v = call("GET", q(b), "amy")[1]; self.assertEqual((v["conflicts"], v["before"], v["text"]), (0, "一A\n\n二\n\n三\n", "一A\n\n二\n\n三BB\n"))
+        self.assertEqual(call("POST", q(b), "amy", {"at": b["at"] - 9})[0], 409); self.assertEqual(call("POST", q(b), "amy", {"at": b["at"], "reply": "謝謝"})[1]["conflicts"], 0)
+        self.assertEqual(call("GET", p, "amy")[1]["text"], "一A\n\n二\n\n三BB\n"); self.assertEqual([x["label"] for x in call("GET", p + "/versions", "amy")[1]][:2], ["合併 bob 的建議", ""])
+        m = call("GET", u, "bob")[1]["asks"]; self.assertEqual((m[0]["state"], m[0]["reply"], "text" in m[0]), ("merged", "謝謝", False)); self.assertEqual(call("POST", q(b), "amy", {"at": b["at"]})[0], 404)
+        self.assertEqual(call("GET", q(a), "amy")[1]["conflicts"], 1); r = call("POST", q(a), "amy", {"at": a["at"]})[1]; self.assertEqual(r["parts"], [{"mine": "一A\n", "theirs": "一D\n"}])
+        self.assertEqual(call("POST", q(a), "amy", {"at": a["at"], "prefer": "theirs"})[1]["conflicts"], 0); self.assertEqual(call("GET", p, "amy")[1]["text"], "一D\n\n二\n\n三BB\n")
+        send("gus", "全部亂改"); g = asks()[0]; self.assertEqual(call("DELETE", q(g), "amy", {"reply": "不用"})[0], 200); self.assertEqual(call("GET", u, "gus")[1]["asks"][0]["state"], "closed")
+        send("gus", "再來"); self.assertEqual(call("DELETE", u, "gus", {})[0], 200); self.assertEqual(call("DELETE", u, "gus", {})[0], 404); self.assertEqual(len(asks()), 3)
+        send("gus", "留著"); call("PUT", p + "/share", "amy", {"on": False}); self.assertEqual(send("bob", "x")[0], 404); self.assertEqual(asks()[0]["author"], "gus"); self.assertFalse(call("PUT", p + "/share", "amy", {"on": True})[1]["edit"])
+        call("DELETE", p, "amy", {}); call("DELETE", p.replace("docs", "trash"), "amy", {}); self.assertEqual(st.run("SELECT * FROM asks WHERE doc=?", d["id"]), [])
+
     def test_interrupted_rebuild(self):
         d, p = self.new("dan", text="中斷"); r = st.repo("dan"); r.rename(r.with_suffix(".old")); (st.repos / "rebuild-x").mkdir()
         st.init(); v = call("GET", p + "/versions", "dan")[1]; self.assertEqual(call("GET", f"{p}/versions/{v[0]['seq']}", "dan")[1]["text"], "中斷"); self.assertEqual([x.name for x in st.repos.iterdir() if x.suffix != ".git"], [])
@@ -151,7 +173,7 @@ class T(unittest.TestCase):
         d, p = self.new(text="公開版"); self.assertEqual(call("GET", p + "/share", "amy")[1]["token"], None)
         self.assertEqual(call("PUT", p + "/share", "bob", {"on": True})[0], 404); self.assertEqual(call("PUT", p + "/share", "amy", {"on": True, "days": 999})[0], 400)
         k = call("PUT", p + "/share", "amy", {"on": True, "days": 7})[1]; u = "/api/share/" + k["token"]
-        call("PUT", p, "amy", self.D | {"text": "還沒存的草稿", "rev": 1}); s, x, h = call("GET", u); self.assertEqual((s, x["text"], sorted(x)), (200, "公開版", ["name", "text", "updated"]))
+        call("PUT", p, "amy", self.D | {"text": "還沒存的草稿", "rev": 1}); s, x, h = call("GET", u); self.assertEqual((s, x["text"], sorted(x)), (200, "公開版", ["edit", "name", "seq", "text", "updated"]))
         self.assertIn("noindex", call("GET", "/s/" + k["token"])[2]["X-Robots-Tag"])
         self.assertEqual(call("PUT", p + "/share", "amy", {"on": True})[1]["token"], k["token"])
         st.run("UPDATE docs SET share_until=1 WHERE id=?", d["id"]); self.assertEqual(call("GET", u)[0], 404)

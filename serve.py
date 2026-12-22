@@ -173,14 +173,23 @@ class H(BaseHTTPRequestHandler):
                 raise Err(400, "格式不對")
             store.order(user, ids)
             return self.js({"ok": True})
-        m = re.fullmatch(r"/api/(docs|trash)(?:/([\w-]{16})(?:/(versions|merge|share)(?:/(\d{1,12}))?)?)?", path)
+        m = re.fullmatch(r"/api/share/([\w-]{24})/ask", path)
+        if m:
+            if cmd == "PUT":
+                store.ask(user, m[1], j.get("seq"), self.doc({"name": "x", "text": j.get("text")})[1], self.label(j, "note", 300))
+            elif cmd == "DELETE":
+                store.unask(user, m[1])
+            elif cmd != "GET":
+                raise Err(405, "不支援")
+            return self.js(store.my_asks(user, m[1]))
+        m = re.fullmatch(r"/api/(docs|trash)(?:/([\w-]{16})(?:/(versions|merge|share|asks)(?:/(\d{1,12}))?)?)?", path)
         if not m:
             raise Err(404, "找不到")
         did, sub, seq = m[2], m[3], int(m[4] or 0)
         match (m[1], bool(did), sub, bool(seq), cmd):
             case ("docs", False, None, False, "GET"): self.js(store.list(user))
             case ("docs", False, None, False, "POST"): self.js(store.save(user, None, *self.doc(j), None, j.get("commit") is True), 201)
-            case ("docs", True, None, False, "GET"): self.js(store.info(store.get(user, did), True))
+            case ("docs", True, None, False, "GET"): self.js(store.info(store.get(user, did), True) | {"asks": store.count_asks(did)})
             case ("docs", True, None, False, "PUT"): self.js(store.save(user, did, *self.doc(j), j.get("rev"), j.get("commit") is True, self.label(j)))
             case ("docs", True, None, False, "DELETE"): store.trash(user, did); self.js({"ok": True})
             case ("docs", True, "versions", False, "GET"): self.js(store.versions(user, did))
@@ -193,24 +202,31 @@ class H(BaseHTTPRequestHandler):
                 self.js(store.merge(user, did, base, mine, j.get("prefer")))
             case ("docs", True, "share", False, "GET"): self.js(store.share(user, did))
             case ("docs", True, "share", False, "PUT"):
-                if type(j.get("on")) is not bool or j.get("days") not in (None, 7, 30):
+                if type(j.get("on")) is not bool or j.get("days", "keep") not in ("keep", None, 7, 30) or type(j.get("edit")) not in (bool, type(None)):
                     raise Err(400, "格式不對")
-                self.js(store.share(user, did, j["on"], j.get("days")))
+                self.js(store.share(user, did, j["on"], j.get("days", "keep"), j.get("edit")))
+            case ("docs", True, "asks", False, "GET"): self.js(store.asks(user, did))
+            case ("docs", True, "asks", True, "GET"): self.js(store.view_ask(user, did, seq))
+            case ("docs", True, "asks", True, "DELETE"): store.close_ask(user, did, seq, self.label(j, "reply", 300)); self.js({"ok": True})
+            case ("docs", True, "asks", True, "POST"):
+                if j.get("prefer") not in (None, "mine", "theirs", "both"):
+                    raise Err(400, "格式不對")
+                self.js(store.merge_ask(user, did, seq, j.get("at"), j.get("prefer"), self.label(j, "reply", 300)))
             case ("trash", False, None, False, "GET"): self.js(store.list(user, True))
             case ("trash", True, None, False, "POST"): self.js(store.restore(user, did))
             case ("trash", True, None, False, "DELETE"): store.purge(user, did); self.js({"ok": True})
             case _: raise Err(405, "不支援")
 
     @staticmethod
-    def label(j):
-        s = j.get("label", "")
+    def label(j, key="label", limit=60):
+        s = j.get(key, "")
         if not isinstance(s, str):
             raise Err(400, "格式不對")
         try:
             s.encode()
         except UnicodeEncodeError:
             raise Err(400, "名稱有無法儲存的字元")
-        return re.sub(r"[\x00-\x1f\x7f]", " ", s).strip()[:60]
+        return re.sub(r"[\x00-\x1f\x7f]", " ", s).strip()[:limit]
 
 
 def background():

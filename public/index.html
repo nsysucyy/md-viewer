@@ -39,9 +39,10 @@
       <button id="share" data-i="share" title="分享">分享</button>
       <div id="morebox"><button id="more" data-i="more" aria-label="更多" aria-expanded="false" aria-controls="extra"></button>
         <div id="extra"><button id="log" data-i="log" title="版本紀錄"><span>版本紀錄</span></button><button id="src" data-i="src" title="看原始碼" aria-pressed="false"><span>看原始碼</span></button><button id="copy" data-i="copy" title="複製原始碼"><span>複製原始碼</span></button><button id="small" title="縮小文字"><b>A−</b><span>縮小文字</span></button><button id="big" title="放大文字"><b>A＋</b><span>放大文字</span></button></div></div>
-      <button id="done" hidden>完成</button><button id="edit" class="go">編輯</button><button id="save" class="go" hidden>儲存</button></div>
+      <button id="quit" hidden>不改了</button><button id="done" hidden>完成</button><button id="edit" class="go">編輯</button><button id="save" class="go" hidden>儲存</button><button id="sendask" class="go" hidden>送出修改</button></div>
       <div id="tools" hidden><div class="seg"><button id="mv">排版</button><button id="ms">原始碼</button></div><button id="view" data-i="eye" aria-pressed="false">預覽</button><div id="fmt"><button data-c="undo" data-i="undo" title="復原" aria-label="復原"></button><button data-c="redo" data-i="redo" title="重做" aria-label="重做"></button><i></i><button data-c="h1" title="大標題">H1</button><button data-c="h2" title="中標題">H2</button><button data-c="h3" title="小標題">H3</button><i></i><button data-c="bold" title="粗體" aria-label="粗體"><b>B</b></button><button data-c="italic" title="斜體" aria-label="斜體"><em>I</em></button><button data-c="strike" title="刪除線" aria-label="刪除線"><s>S</s></button><button data-c="code" data-i="src" title="行內程式碼" aria-label="行內程式碼"></button><button data-c="link" data-i="link" title="連結" aria-label="連結"></button><i></i><button data-c="ul" data-i="ul" title="項目清單" aria-label="項目清單"></button><button data-c="ol" data-i="ol" title="編號清單" aria-label="編號清單"></button><button data-c="task" data-i="task" title="待辦清單" aria-label="待辦清單"></button><button data-c="quote" data-i="quote" title="引用" aria-label="引用"></button><i></i><button data-c="math" data-i="math" title="數學公式" aria-label="數學公式"></button><button data-c="table" data-i="table" title="表格" aria-label="表格"></button><button data-c="image" data-i="image" title="圖片" aria-label="圖片"></button><button data-c="pre" data-i="pre" title="程式碼區塊" aria-label="程式碼區塊"></button><button data-c="hr" data-i="hr" title="分隔線" aria-label="分隔線"></button></div>
         <div id="tbl" hidden><button data-c="row">加一列</button><button data-c="col">加一欄</button><button data-c="delrow">刪這列</button><button data-c="delcol">刪這欄</button><button data-c="deltable">刪表格</button></div></div></div>
+    <div id="note" hidden><p></p><div></div></div>
     <div id="pair"><textarea id="ed" aria-label="編輯原始碼" spellcheck="false" hidden></textarea><article></article></div>
   </div>
 </main>
@@ -51,17 +52,24 @@
   <label id="b2l" for="b2"></label><input id="b2" autocomplete="off">
   <div class="acts"><button id="bdel">移除</button><button id="bno">取消</button><button id="bok" class="go">套用</button></div></dialog>
 <dialog id="hist" class="big"><div class="dh"><h2>版本紀錄</h2><button class="x" aria-label="關閉">✕</button></div>
-  <div class="hb"><div id="hlist"></div>
-    <div id="hview"><button id="hback">‹ 所有版本</button><input id="hname" maxlength="60" placeholder="幫這一版取名，例如：交出去的版本" aria-label="版本名稱">
+  <div class="hb"><div id="hlist" class="hlist"></div>
+    <div id="hview" class="hview"><button id="hback" class="hback">‹ 所有版本</button><input id="hname" maxlength="60" placeholder="幫這一版取名，例如：交出去的版本" aria-label="版本名稱">
       <div class="hbar"><div class="seg"><button id="hdiff">改了什麼</button><button id="hfull">整份</button></div><button id="hback2" class="go">還原成這一版</button></div>
-      <div id="hdoc" class="prose"></div></div></div></dialog>
+      <div id="hdoc" class="prose hdoc"></div></div></div></dialog>
 <dialog id="sharebox"><div class="dh"><h2>分享</h2><button class="x" aria-label="關閉">✕</button></div>
   <p id="sinfo"></p><div id="surl" hidden><input id="slink" readonly aria-label="分享連結"><button id="scopy" class="go">複製連結</button></div>
   <label id="sdl">連結可以用多久</label><div class="seg" id="sdays" role="group" aria-labelledby="sdl"><button data-d="7">7 天</button><button data-d="30">30 天</button><button data-d="0">不限期</button></div>
-  <p id="snote"></p><div class="acts"><button id="soff" hidden>收回連結</button><button id="son" class="go">建立連結</button></div></dialog>
+  <label class="check"><input type="checkbox" id="sedit"><span>讓別人提出修改<small>對方要登入。你按「合併」之前，內容不會變。</small></span></label>
+  <p id="snote"></p><div class="acts"><button id="sasks" hidden>看所有修改建議</button><button id="soff" hidden>收回連結</button><button id="son" class="go">建立連結</button></div></dialog>
+<dialog id="asks" class="big"><div class="dh"><h2>修改建議</h2><button class="x" aria-label="關閉">✕</button></div>
+  <div class="hb"><div id="alist" class="hlist"></div>
+    <div id="aview" class="hview"><button id="aback" class="hback">‹ 所有建議</button><p id="ainfo"></p><div id="adoc" class="prose hdoc"></div>
+      <div id="aact"><input id="areply" maxlength="300" placeholder="回一句話給對方（可以不填）" aria-label="回覆"><div><button id="ano">不採用</button><button id="ayes" class="go">合併</button></div></div></div></div></dialog>
+<dialog id="sendbox"><h2>送出修改</h2><p>作者會看到你的帳號名稱和你改的地方，決定要不要合併。</p><label for="snotein">說明你改了什麼（可以不填）</label><input id="snotein" maxlength="300">
+  <div class="acts"><button id="sno">取消</button><button id="sgo" class="go">送出</button></div></dialog>
 <dialog id="trash"><div class="dh"><h2>最近刪除</h2><button class="x" aria-label="關閉">✕</button></div><div id="tlist"></div></dialog>
-<dialog id="clash"><h2>兩邊改到同一段</h2><p>這份文件在別的地方也改過。其他段落已經合好，只剩下面這裡要你決定。</p><div id="cparts"></div>
-  <div class="stack"><button data-p="mine" class="go">用這裡的</button><button data-p="theirs">用另一邊的</button><button data-p="both">兩段都留</button><button data-p="">等一下再決定</button></div></dialog>
+<dialog id="clash"><h2>兩邊改到同一段</h2><p></p><div id="cparts"></div>
+  <div class="stack"><button data-p="mine" class="go"></button><button data-p="theirs"></button><button data-p="both">兩段都留</button><button data-p="">等一下再決定</button></div></dialog>
 <div id="say" role="status" popover="manual" hidden></div>
 <script src="/vendor/marked.js?v={v}"></script>
 <script src="/vendor/purify.js?v={v}"></script>

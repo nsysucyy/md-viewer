@@ -9,6 +9,7 @@
   - 停筆 3 秒只存草稿（`docs.text`）；按「儲存」、按「完成」或停筆 10 分鐘才 commit 成一版。
   - 兩邊都改過用 `git merge-file` 三方合併，同一段都改才問人。
   - `versions` 表記著每一版的 blob，repo 隨時能重建；「永久刪除」就是拿掉那份文件的紀錄後整個重建，舊內容不會留在 git 裡。但 `deploy.sh` 換版前的備份（NUC `/root/on4g-md-backup`）裡還會有，直到輪替掉。
+  - 修改建議（像 merge request，`asks` 表）：連結要另外開放才有，提的人要登入；每人每份同時一個，再送就是更新。作者按合併才會動到文件，用三方合併，合併前後各記一版。處理完就清掉建議的內容，只留結果和回覆。文件作者的帳號名稱不會告訴對方。
   - `backup.py`＋`on4g-md-backup.timer`：每天 04:43 把一個帳號的 repo 推到私人 GitHub repo（帳號和 repo 名寫在 NUC `/etc/on4g-md-backup.env`，金鑰 `/etc/on4g-md-backup.key` 是只能寫那個 repo 的 deploy key）。repo 變公開就不推；歷史對不上時，只有永久刪除後（`rebuilt` 標記）才會蓋掉遠端。還原：clone 下來就是一份份 .md。
   - 分享連結 `/s/<token>` 預設沒有；只給最後一版，不給草稿、歷史、帳號名稱；刪除文件就失效，救回來也不會自動恢復。
 - **編輯器原則**：每個最上層區塊記著自己的原始碼，畫面沒變就原樣寫回，只有改過的區塊才用 turndown 重轉。含 HTML 標籤的區塊鎖住，只能在原始碼模式改。
@@ -28,6 +29,7 @@ python3 test/test_serve.py
 node test/ui.js
 node test/editor.js 任何真實的.md
 node test/cloud.js
+node test/asks.js
 ```
 
 ## 上線步驟
