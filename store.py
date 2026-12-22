@@ -78,7 +78,7 @@ class Store:
         c.execute("""CREATE TABLE IF NOT EXISTS versions(seq INTEGER PRIMARY KEY AUTOINCREMENT, doc TEXT NOT NULL, owner TEXT NOT NULL,
                      name TEXT NOT NULL, path TEXT NOT NULL, blob TEXT NOT NULL, at INTEGER NOT NULL, label TEXT NOT NULL DEFAULT '')""")
         c.execute("CREATE INDEX IF NOT EXISTS versions_doc ON versions(doc, seq)")
-        # 別人提的修改建議。每人每份文件同時只有一個 open，再送一次就是更新它；結束後不留內容，只留結果
+        # 別人提的修改建議。每人每份文件同時只有一個 open，再送一次就是更新它。沒採用的內容留著，可以回頭看、改成合併；合併的看版本紀錄，撤回的不留內容
         c.execute("""CREATE TABLE IF NOT EXISTS asks(id INTEGER PRIMARY KEY AUTOINCREMENT, doc TEXT NOT NULL, author TEXT NOT NULL, seq INTEGER NOT NULL,
                      base TEXT NOT NULL, text TEXT NOT NULL, note TEXT NOT NULL, state TEXT NOT NULL, reply TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL)""")
         have = {r["name"] for r in c.execute("PRAGMA table_info(asks)")}
@@ -354,7 +354,7 @@ class Store:
     def my_asks(self, user, token):
         r, _ = self.by_token(token)
         l = self.run("SELECT * FROM asks WHERE doc=? AND author=? ORDER BY id DESC LIMIT 5", r["id"], user)
-        return {"own": r["owner"] == user, "asks": [{k: a[k] for k in ("state", "note", "reply", "at", *(("text", "seq") if a["state"] == "open" else ()))} for a in l if r["owner"] != user]}
+        return {"own": r["owner"] == user, "asks": [{k: a[k] for k in ("state", "note", "reply", "at", *(("text", "seq") if a["state"] == "open" or a["state"] == "closed" and a["text"] != a["base"] and not a["branch"] else ()))} for a in l if r["owner"] != user]}
 
     def ask(self, user, token, seq, text, note, base=None, branch=None):
         """branch：從自己的分支送來的，底是分支上次和原文對齊時的內容，不一定剛好是某一版。"""
@@ -368,12 +368,13 @@ class Store:
             v = type(seq) is int and self.one("SELECT blob FROM versions WHERE doc=? AND seq=? AND blob<>''", r["id"], seq)
             if not v:
                 raise Err(400, "原本的版本已經不在了，請重新整理再改一次")
-            base = self.read(r["owner"], v["blob"]) if base is None else base
-            if base == text:
-                raise Err(400, "內容沒有任何修改")
-            old = self.one("SELECT branch FROM asks WHERE doc=? AND author=? AND state='open'", r["id"], user)
+            old = self.one("SELECT branch,seq,base FROM asks WHERE doc=? AND author=? AND state='open'", r["id"], user)
             if branch and old and old["branch"] != branch:
                 raise Err(409, "你另外有一份修改正在等作者看。先到分享連結撤回那一份，或等作者處理完再送")
+            if base is None:  # 接著改已經送出的那份，底要跟原來一樣（從分支送來的，底不一定是某一版）
+                base = old["base"] if old and old["seq"] == seq else self.read(r["owner"], v["blob"])
+            if base == text:
+                raise Err(400, "內容沒有任何修改")
             now = int(time.time())
             if not self.run("UPDATE asks SET branch=?, seq=?, base=?, text=?, note=?, at=? WHERE doc=? AND author=? AND state='open'", branch, seq, base, text, note, now, r["id"], user):
                 if not self.run("INSERT INTO asks(branch,doc,author,seq,base,text,note,state,at) SELECT ?,?,?,?,?,?,?,'open',? WHERE (SELECT COUNT(*) FROM asks WHERE doc=? AND state='open')<?", branch, r["id"], user, seq, base, text, note, now, r["id"], MAX_ASKS):
@@ -396,7 +397,8 @@ class Store:
 
     def end_ask(self, aid, state, reply=""):
         (self.outbox / f"{aid}.json").unlink(missing_ok=True)  # 還沒寄就處理完了，不用寄
-        self.run("UPDATE asks SET state=?, reply=?, base='', text='', at=? WHERE id=? AND state='open'", state, reply, int(time.time()), aid)
+        keep = "" if state == "closed" else ", base='', text=''"
+        self.run(f"UPDATE asks SET state=?, reply=?, at=?{keep} WHERE id=? AND state IN ('open','closed')", state, reply, int(time.time()), aid)
 
     def unask(self, user, token):
         r, _ = self.by_token(token)
@@ -412,16 +414,19 @@ class Store:
         self.get(user, did)
         return [dict(a) | {"mine": a["author"] == user} for a in self.run("SELECT id,author,note,state,reply,at,seq,merged FROM asks WHERE doc=? AND state<>'withdrawn' ORDER BY state<>'open', id DESC LIMIT 200", did)]
 
-    def open_ask(self, user, did, aid):
+    def open_ask(self, user, did, aid, closed=False):
+        """closed：沒採用的也可以拿出來看、改成合併。"""
         r = self.get(user, did)
-        a = self.one("SELECT * FROM asks WHERE id=? AND doc=? AND state='open'", aid, did)
-        if not a:
+        a = self.one("SELECT * FROM asks WHERE id=? AND doc=?", aid, did)
+        if not a or a["state"] != "open" and not (closed and a["state"] == "closed"):
             raise Err(404, "這個建議已經處理完或被撤回了")
+        if a["text"] == a["base"]:
+            raise Err(410, "這是之前沒採用的建議，當時沒有留下內容")
         return r, a
 
     def view_ask(self, user, did, aid):
         """合併後會變怎樣：before 是現在的內容。撞到同一段時，改給看對方原本改了什麼。"""
-        r, a = self.open_ask(user, did, aid)
+        r, a = self.open_ask(user, did, aid, True)
         m = self.three(r["text"], a["base"], a["text"])
         return {"conflicts": m["conflicts"], "before": a["base"] if m["conflicts"] else r["text"], "text": a["text"] if m["conflicts"] else m["text"], "at": a["at"]}
 
@@ -432,7 +437,7 @@ class Store:
 
     def merge_ask(self, user, did, aid, at, prefer, reply):
         with self.lock(user):
-            r, a = self.open_ask(user, did, aid)
+            r, a = self.open_ask(user, did, aid, True)
             if a["at"] != at:
                 raise Err(409, "對方剛剛又改了這個建議，請再看一次", stale=True)
             m = self.three(r["text"], a["base"], a["text"], prefer)

@@ -30,7 +30,7 @@ const SAMPLE = {path: '使用說明.md', text: `# 使用說明
 - **兩台裝置一起改**：改不同段會自動合在一起，改到同一段才問你
 - **排順序**：在「我的文件」按住左邊的六個點，上下拖
 - **分支**：分一份出來慢慢改，原本的不會動。可以拉原文的最新內容，改好再合併回去
-- **修改建議**：分享時可以開放別人提出修改，你看過再決定要不要合併
+- **修改建議**：分享時可以開放別人提出修改，你看過再決定要不要合併。沒採用的也留著，隨時可以翻出來看
 - **分享**：平常只有你看得到，要給別人看再建立連結，隨時可以收回
 
 ## 看文件的時候
@@ -489,12 +489,13 @@ for (const b of document.querySelectorAll('dialog .x')) b.onclick = () => b.clos
 for (const d of document.querySelectorAll('dialog:not(#clash):not(#box)')) d.addEventListener('mousedown', e => { if (e.target === d) d.close(); });
 const when = t => { const d = new Date(t * 1000), n = new Date(), day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()), k = Math.round((day(n) - day(d)) / 864e5), hm = d.toLocaleTimeString('zh-TW', {hour: '2-digit', minute: '2-digit', hour12: false}); return (k === 0 ? '今天' : k === 1 ? '昨天' : d.toLocaleDateString('zh-TW', {year: d.getFullYear() === n.getFullYear() ? undefined : 'numeric', month: 'long', day: 'numeric'})) + ' ' + hm; };
 let H = null; // {f, all, v, d, full}
-$('#log').onclick = async () => {
+$('#log').onclick = () => openLog();
+async function openLog(seq) {
   const f = now(); more(false); Visual.flush(); if (f.dirty && !f.hold) await push(f, false);
   try { const [all, asks, mine] = await Promise.all(['versions', 'asks', 'branches'].map(x => api('GET', '/' + f.id + '/' + x))); H = {f, all, asks: [...mine.map(b => ({...b, state: 'branch', mine: true, note: b.name, doc: b.id})), ...asks]}; } catch (e) { return say(e.message); }
   $('#hist').classList.remove('show'); $('#hist').showModal(); hlist();
-  if (H.all.length && innerWidth > 760) pick(H.all[0]); else $('#hview').classList.add('none');
-};
+  const v = H.all.find(x => x.seq === seq) || innerWidth > 760 && H.all[0]; if (v) pick(v); else $('#hview').classList.add('none');
+}
 // 分支圖：主線是每一版，分支和別人的修改從當時那一版岔出去，合併後接回主線
 function hlist() {
   const box = $('#hlist'), rows = H.all.map(v => ({v, at: v.at})), spot = n => rows.findIndex(r => r.v?.seq === n); box.replaceChildren();
@@ -507,7 +508,7 @@ function hlist() {
     const {v, a} = r, b = r.b = el('button', v && v === H.v ? 'on' : '', v ? v.label || when(v.at) : a.mine ? '分支「' + a.note + '」' : a.author + (a.state === 'open' ? ' 提出修改' : ' 的修改')); b.style.paddingLeft = pad + 'px';
     const s = v ? [v.label && when(v.at), v === H.all[0] && '最新', v === H.all.at(-1) && '第一版'] : [{open: '等你看', merged: '已合併', closed: '沒有採用', branch: a.ahead ? '有修改還沒合併' : '還沒改過'}[a.state], a.state !== 'merged' && when(a.at)], t = s.filter(Boolean).join('，');
     if (v?.label) b.classList.add('named'); if (a) b.classList.add('ask', a.state); if (t) b.append(el('small', '', t)); if (a?.note && !a.mine) b.append(el('small', '', a.note));
-    b.onclick = () => { if (v) pick(v); else if (a.state === 'branch') { $('#hist').close(); goto(a.doc); } else if (a.state === 'merged') pick(H.all.find(x => x.seq === a.merged)); else if (a.state === 'open') { $('#hist').close(); openAsks(H.f).then(() => { const x = Q.all.find(y => y.id === a.id); if (x?.state === 'open') pickAsk(x); }); } else say('這個修改沒有採用' + (a.reply ? '：' + a.reply : '')); };
+    b.onclick = () => { if (v) pick(v); else if (a.state === 'branch') { $('#hist').close(); goto(a.doc); } else if (a.state === 'merged') pick(H.all.find(x => x.seq === a.merged)); else { $('#hist').close(); openAsks(H.f, true).then(() => { const x = Q.all.find(y => y.id === a.id); if (x && x.state !== 'merged') pickAsk(x); }); } };
     box.append(b);
   });
   if (!H.all.length) box.append(el('p', '', '還沒有任何版本')); H.g = {rows, lines}; graph();
@@ -616,7 +617,7 @@ const ASK = () => KEY + '-ask-' + shared, askable = () => A.edit && !A.own;
 // 草稿只放這個分頁：登入跳轉、重新整理都還在，關掉就清掉
 const keepAsk = () => { const f = now(); Visual.flush(); try { f && editing ? sessionStorage.setItem(ASK(), JSON.stringify({text: f.dirty ? f.text : null, seq: f.seq, who: me})) : sessionStorage.removeItem(ASK()); return true; } catch { return false; } };
 function startAsk() { // 之前送過、還沒處理的，就接著那份改
-  const f = now(), o = A.asks[0]; if (editing) return; f.seq = A.seq; if (o?.state === 'open') { f.text = o.text; f.seq = o.seq; } f.from = f.text;
+  const f = now(), o = A.asks[0]?.state === 'open' ? A.asks[0] : A.again; A.again = null; if (editing) return; f.seq = A.seq; if (o) { f.text = o.text; f.seq = o.seq; } f.from = f.text;
 }
 function stopAsk() { const f = now(); Visual.stop(); vis = null; editing = false; f.dirty = false; f.text = A.text; render(); save(); main.scrollTop = 0; }
 $('#quit').onclick = () => { if (now().dirty && !confirm('放棄這次的修改嗎？')) return; stopAsk(); };
@@ -650,6 +651,7 @@ function note() { // 文件上方的一條提示
   const a = A.asks[0]; if (!a || a.state === 'withdrawn') return;
   const said = a.reply ? '作者說：「' + a.reply + '」' : '';
   p.textContent = {open: '你的修改已送出，等作者看過。下面還是原本的內容。', merged: '你的修改已經合併了。' + said, closed: '這次的修改沒有被採用。' + said}[a.state]; box.hidden = false;
+  if (a.state === 'closed' && a.text && askable()) btn('接著改', () => { A.again = a; $('#edit').onclick(); });
   if (a.state === 'open') btn('撤回', async () => { if (!confirm('撤回這次的修改嗎？')) return; try { Object.assign(A, await api('DELETE', '/' + shared + '/ask', {}, '/api/share')); render(); say('已撤回'); } catch (e) { say(e.message); } });
 }
 // ---- 修改建議：作者這一邊 ----
@@ -663,16 +665,16 @@ async function openAsks(f, stay) {
 }
 function alist() {
   const box = $('#alist'); box.replaceChildren(); if (!Q.all.length) box.append(el('p', '', '還沒有人提出修改。'));
-  for (const a of Q.all) { const b = el('button', a === Q.a ? 'on' : '', a.author); if (a.state === 'open') b.classList.add('named'); b.append(el('small', '', [{open: '等你看', merged: '已合併', closed: '沒有採用'}[a.state], when(a.at)].join('，'))); if (a.note) b.append(el('small', '', a.note)); b.onclick = () => a.state === 'open' ? pickAsk(a) : say(a.state === 'merged' ? '已經合併，改了什麼可以看「版本紀錄」' : '這個建議沒有採用'); box.append(b); }
+  for (const a of Q.all) { const b = el('button', a === Q.a ? 'on' : '', a.author); if (a.state === 'open') b.classList.add('named'); b.append(el('small', '', [{open: '等你看', merged: '已合併', closed: '沒有採用'}[a.state], when(a.at)].join('，'))); if (a.note) b.append(el('small', '', a.note)); b.onclick = () => { if (a.state !== 'merged') return pickAsk(a); $('#asks').close(); openLog(a.merged); }; box.append(b); }
 }
 async function pickAsk(a) {
-  const q = Q; q.a = a; alist(); $('#asks').classList.add('show'); $('#aview').classList.remove('none'); $('#areply').value = ''; $('#ayes').disabled = $('#ano').disabled = true;
-  const i = $('#ainfo'); i.replaceChildren(el('b', '', a.author), ' ' + when(a.at) + (a.note ? '：' + a.note : '')); $('#adoc').replaceChildren(el('p', 'wait', '讀取中'));
+  const q = Q; q.a = a; alist(); $('#asks').classList.add('show'); $('#aview').classList.remove('none'); $('#areply').value = a.reply; $('#ayes').disabled = $('#ano').disabled = true; $('#ano').hidden = a.state === 'closed'; $('#ayes').textContent = a.state === 'closed' ? '改成合併' : '合併';
+  const i = $('#ainfo'); i.replaceChildren(el('b', '', a.author), ' ' + (a.state === 'closed' ? '的修改，' + when(a.at) + ' 沒有採用' : when(a.at)) + (a.note ? '：' + a.note : '')); $('#adoc').replaceChildren(el('p', 'wait', '讀取中'));
   try {
     const d = await api('GET', '/' + q.f.id + '/asks/' + a.id); if (Q !== q || q.a !== a) return; a.at = d.at;
     if (d.conflicts) i.append(el('br'), el('span', 'warn', '你後來也改到同一段，合併時會問你要留哪一邊。'));
     const box = $('#adoc'); box.replaceChildren(); box.scrollTop = 0; diff(box, d.before, d.text, '這些修改已經在文件裡了。'); $('#ayes').disabled = $('#ano').disabled = false;
-  } catch (e) { say(e.message); openAsks(q.f, true); }
+  } catch (e) { if (e.status === 410) return $('#adoc').replaceChildren(el('p', 'wait', e.message)); say(e.message); openAsks(q.f, true); }
 }
 $('#aback').onclick = () => $('#asks').classList.remove('show');
 async function endAsk(yes) {
@@ -682,7 +684,7 @@ async function endAsk(yes) {
       Visual.flush(); if (f.dirty) { f.hold = false; if (!await push(f, false)) { say('你自己的修改還沒存好，先不合併'); $('#ayes').disabled = $('#ano').disabled = false; return; } }
       for (let prefer; ;) { const r = await api('POST', '/' + f.id + '/asks/' + a.id, {at: a.at, prefer, reply}); if (!r.conflicts) break; prefer = await clash(r.parts, ['你', '對方'], '其他段落可以直接合併，只剩下面這裡你們兩個都改過。'); if (!prefer) { $('#ayes').disabled = $('#ano').disabled = false; return; } }
       await fresh(f); say('已合併，想反悔可以從「版本紀錄」還原');
-    } else { await api('DELETE', '/' + f.id + '/asks/' + a.id, {reply}); say('已回覆不採用'); }
+    } else { await api('DELETE', '/' + f.id + '/asks/' + a.id, {reply}); say('沒有採用，內容留在紀錄裡，之後還能改成合併'); }
   } catch (e) { say(e.message); }
   await openAsks(f, true); if (!f.asks) $('#asks').close(); if (editing) mark();
 }
@@ -717,7 +719,7 @@ let Y = null; // {f, kind}
 async function openSync(f, kind) {
   const u = f.up, y = Y = {f, kind}; $('#sygo').disabled = true; $('#synote').hidden = kind === 'pull' || u.own; $('#synote').value = u.ask?.state === 'open' ? u.ask.note : '';
   $('#sync h2').textContent = kind === 'pull' ? '拉最新' : u.own ? '合併回去' : '送回去'; $('#sygo').textContent = kind === 'pull' ? '拉進來' : u.own ? '合併' : '送出';
-  $('#sytext').textContent = kind === 'pull' ? '「' + u.name + '」有更新，拉進來後你的分支會變成這樣：' : u.own ? '合併後，「' + u.name + '」會變成這樣：' : '作者會看到你的帳號名稱和下面的修改，決定要不要合併：';
+  $('#sytext').textContent = kind === 'pull' ? '「' + u.name + '」有更新，拉進來後你的分支會變成這樣：' : u.own ? '合併後，「' + u.name + '」會變成這樣：' : '作者會看到你的帳號名稱和下面的修改，決定要不要合併，沒採用也會留下紀錄：';
   $('#sydoc').replaceChildren(el('p', 'wait', '讀取中')); $('#sync').showModal();
   try {
     const d = await api('GET', '/' + f.id + '/' + kind); if (Y !== y) return;
