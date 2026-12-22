@@ -138,8 +138,11 @@ dialog p{margin:8px 0;font-size:15px;color:var(--dim)}
 dialog .seg{width:max-content;max-width:100%}.seg [aria-pressed=true]{background:var(--paper);color:var(--ink);font-weight:700;box-shadow:0 1px 3px #0b2a1c30}
 dialog.big{width:min(1080px,calc(100vw - 48px));height:min(820px,calc(100dvh - 48px));max-height:none;padding:20px 24px 0}
 dialog.big[open]{display:flex;flex-direction:column}
-.hb{flex:1;min-height:0;display:grid;grid-template:minmax(0,1fr)/230px minmax(0,1fr);gap:20px}
+.hb{flex:1;min-height:0;display:grid;grid-template:minmax(0,1fr)/270px minmax(0,1fr);gap:20px}
 .hlist{overflow-y:auto;padding-bottom:20px}.hlist button{width:100%;display:block;text-align:left;padding:9px 12px;line-height:1.4;white-space:normal;overflow-wrap:anywhere}
+#hlist{position:relative}.graph{position:absolute;left:0;top:0;width:auto;height:auto;pointer-events:none}.graph .l{fill:none;stroke:var(--green);stroke-width:2.5}.graph .d{fill:var(--paper);stroke:var(--green);stroke-width:2.5}.graph .now{fill:var(--green)}
+.graph .merged{stroke:var(--t)}.graph .open{stroke:var(--red)}.graph .closed{stroke:var(--dim)}.graph .l.closed,.graph .l.open{stroke-dasharray:4 4}.graph .d.merged{fill:var(--t)}.graph .d.open{fill:var(--red)}
+.hlist .ask{color:var(--dim)}.hlist .ask.open{color:var(--red);font-weight:700}
 .hlist button:hover{background:var(--tint)}.hlist .on{background:var(--tint);font-weight:700}.hlist .named{color:var(--green);font-weight:700}.hlist small{display:block;font-size:13px;font-weight:400;color:var(--dim)}
 .hview{display:flex;flex-direction:column;gap:10px}.hview.none{visibility:hidden}.hback{display:none}
 #hname,#slink{width:100%;min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--paper);padding:9px 12px;font-size:16px}

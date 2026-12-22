@@ -157,7 +157,7 @@ class T(unittest.TestCase):
         v = call("GET", q(b), "amy")[1]; self.assertEqual((v["conflicts"], v["before"], v["text"]), (0, "一A\n\n二\n\n三\n", "一A\n\n二\n\n三BB\n"))
         self.assertEqual(call("POST", q(b), "amy", {"at": b["at"] - 9})[0], 409); self.assertEqual(call("POST", q(b), "amy", {"at": b["at"], "reply": "謝謝"})[1]["conflicts"], 0)
         self.assertEqual(call("GET", p, "amy")[1]["text"], "一A\n\n二\n\n三BB\n"); self.assertEqual([x["label"] for x in call("GET", p + "/versions", "amy")[1]][:2], ["合併 bob 的建議", ""])
-        m = call("GET", u, "bob")[1]["asks"]; self.assertEqual((m[0]["state"], m[0]["reply"], "text" in m[0]), ("merged", "謝謝", False)); self.assertEqual(call("POST", q(b), "amy", {"at": b["at"]})[0], 404)
+        top = call("GET", p + "/versions", "amy")[1][0]["seq"]; self.assertEqual([(x["seq"], x["merged"]) for x in asks() if x["state"] == "merged"], [(seq, top)]); m = call("GET", u, "bob")[1]["asks"]; self.assertEqual((m[0]["state"], m[0]["reply"], "text" in m[0]), ("merged", "謝謝", False)); self.assertEqual(call("POST", q(b), "amy", {"at": b["at"]})[0], 404)
         self.assertEqual(call("GET", q(a), "amy")[1]["conflicts"], 1); r = call("POST", q(a), "amy", {"at": a["at"]})[1]; self.assertEqual(r["parts"], [{"mine": "一A\n", "theirs": "一D\n"}])
         self.assertEqual(call("POST", q(a), "amy", {"at": a["at"], "prefer": "theirs"})[1]["conflicts"], 0); self.assertEqual(call("GET", p, "amy")[1]["text"], "一D\n\n二\n\n三BB\n")
         send("gus", "全部亂改"); g = asks()[0]; self.assertEqual(call("DELETE", q(g), "amy", {"reply": "不用"})[0], 200); self.assertEqual(call("GET", u, "gus")[1]["asks"][0]["state"], "closed")

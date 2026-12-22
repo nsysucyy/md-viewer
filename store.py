@@ -79,8 +79,10 @@ class Store:
         # 別人提的修改建議。每人每份文件同時只有一個 open，再送一次就是更新它；結束後不留內容，只留結果
         c.execute("""CREATE TABLE IF NOT EXISTS asks(id INTEGER PRIMARY KEY AUTOINCREMENT, doc TEXT NOT NULL, author TEXT NOT NULL, seq INTEGER NOT NULL,
                      base TEXT NOT NULL, text TEXT NOT NULL, note TEXT NOT NULL, state TEXT NOT NULL, reply TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL)""")
-        if "told" not in {r["name"] for r in c.execute("PRAGMA table_info(asks)")}:
-            c.execute("ALTER TABLE asks ADD COLUMN told INTEGER")
+        have = {r["name"] for r in c.execute("PRAGMA table_info(asks)")}
+        for col in ("told", "merged"):  # told＝上次留通知的時間；merged＝合併成哪一版
+            if col not in have:
+                c.execute(f"ALTER TABLE asks ADD COLUMN {col} INTEGER")
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS asks_open ON asks(doc, author) WHERE state='open'")
         for d in self.repos.glob("*.old"):  # 重建到一半被中斷：新的還沒就位就換回舊的
             d.with_suffix(".git").exists() or d.rename(d.with_suffix(".git"))
@@ -398,7 +400,7 @@ class Store:
 
     def asks(self, user, did):
         self.get(user, did)
-        return [dict(a) for a in self.run("SELECT id,author,note,state,reply,at FROM asks WHERE doc=? AND state<>'withdrawn' ORDER BY state<>'open', id DESC LIMIT 200", did)]
+        return [dict(a) for a in self.run("SELECT id,author,note,state,reply,at,seq,merged FROM asks WHERE doc=? AND state<>'withdrawn' ORDER BY state<>'open', id DESC LIMIT 200", did)]
 
     def open_ask(self, user, did, aid):
         r = self.get(user, did)
@@ -432,6 +434,7 @@ class Store:
             self.run("UPDATE docs SET text=?, rev=rev+1, updated=? WHERE id=?", m["text"], int(time.time()), did)
             self.version(user, did, f"合併 {a['author'][:40]} 的建議")
             self.end_ask(aid, "merged", reply)
+            self.run("UPDATE asks SET merged=(SELECT MAX(seq) FROM versions WHERE doc=?) WHERE id=?", did, aid)
             return {"conflicts": 0}
 
     # ───── 背景：停筆 10 分鐘的草稿記成一版 ─────

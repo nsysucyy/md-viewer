@@ -26,7 +26,7 @@ const SAMPLE = {path: '使用說明.md', text: `# 使用說明
 
 寫的時候會自動存草稿。按「儲存」會記成一個版本，放在「我的文件」，換一台裝置登入也在。
 
-- **版本紀錄**：看每一版改了什麼，隨時可以還原
+- **版本紀錄**：用分支圖看每一版改了什麼、別人的修改從哪裡合進來，隨時可以還原
 - **兩台裝置一起改**：改不同段會自動合在一起，改到同一段才問你
 - **排順序**：在「我的文件」按住左邊的六個點，上下拖
 - **修改建議**：分享時可以開放別人提出修改，你看過再決定要不要合併
@@ -490,16 +490,37 @@ const when = t => { const d = new Date(t * 1000), n = new Date(), day = x => new
 let H = null; // {f, all, v, d, full}
 $('#log').onclick = async () => {
   const f = now(); more(false); Visual.flush(); if (f.dirty && !f.hold) await push(f, false);
-  try { H = {f, all: await api('GET', '/' + f.id + '/versions')}; } catch (e) { return say(e.message); }
-  $('#hist').classList.remove('show'); hlist(); $('#hist').showModal();
+  try { const [all, asks] = await Promise.all([api('GET', '/' + f.id + '/versions'), api('GET', '/' + f.id + '/asks')]); H = {f, all, asks}; } catch (e) { return say(e.message); }
+  $('#hist').classList.remove('show'); $('#hist').showModal(); hlist();
   if (H.all.length && innerWidth > 760) pick(H.all[0]); else $('#hview').classList.add('none');
 };
+// 分支圖：主線是每一版，別人的修改從當時那一版岔出去，合併後接回主線
 function hlist() {
-  const box = $('#hlist'); box.replaceChildren();
+  const box = $('#hlist'), rows = H.all.map(v => ({v, at: v.at})), spot = n => rows.findIndex(r => r.v?.seq === n); box.replaceChildren();
   if (H.f.dirty || !H.f.saved) box.append(el('p', '', '目前的草稿還沒記成版本。按「儲存」，或停筆 10 分鐘就會記下來。'));
-  H.all.forEach((v, i) => { const b = el('button', v === H.v ? 'on' : '', v.label || when(v.at)), s = [v.label && when(v.at), i === 0 && '最新', i === H.all.length - 1 && '第一版'].filter(Boolean).join('，'); if (v.label) b.classList.add('named'); if (s) b.append(el('small', '', s)); b.onclick = () => pick(v); box.append(b); });
-  if (!H.all.length) box.append(el('p', '', '還沒有任何版本'));
+  for (const a of [...H.asks].reverse()) { const base = spot(a.seq), to = a.merged ? spot(a.merged) : -1; if (base < 0) continue; let k = to >= 0 ? to + 1 : rows.findIndex(r => r.at <= a.at); if (k < 0 || k > base) k = base; rows.splice(k, 0, {a, at: a.at}); }
+  const ends = [], lines = [];
+  rows.forEach((r, i) => { if (!r.a) return; const top = r.a.merged ? spot(r.a.merged) : i, end = spot(r.a.seq); let n = ends.findIndex(e => e <= top); if (n < 0) n = ends.length < 4 ? ends.push(0) - 1 : 3; ends[n] = Math.max(ends[n], end); r.lane = n + 1; lines.push({node: i, top, end, lane: n + 1, state: r.a.state}); });
+  const pad = 26 + ends.length * 15;
+  rows.forEach((r, i) => {
+    const {v, a} = r, b = r.b = el('button', v && v === H.v ? 'on' : '', v ? v.label || when(v.at) : a.author + (a.state === 'open' ? ' 提出修改' : ' 的修改')); b.style.paddingLeft = pad + 'px';
+    const s = v ? [v.label && when(v.at), v === H.all[0] && '最新', v === H.all.at(-1) && '第一版'] : [{open: '等你看', merged: '已合併', closed: '沒有採用'}[a.state], a.state !== 'merged' && when(a.at)], t = s.filter(Boolean).join('，');
+    if (v?.label) b.classList.add('named'); if (a) b.classList.add('ask', a.state); if (t) b.append(el('small', '', t)); if (a?.note) b.append(el('small', '', a.note));
+    b.onclick = () => { if (v) pick(v); else if (a.state === 'merged') pick(H.all.find(x => x.seq === a.merged)); else if (a.state === 'open') { $('#hist').close(); openAsks(H.f).then(() => { const x = Q.all.find(y => y.id === a.id); if (x?.state === 'open') pickAsk(x); }); } else say('這個修改沒有採用' + (a.reply ? '：' + a.reply : '')); };
+    box.append(b);
+  });
+  if (!H.all.length) box.append(el('p', '', '還沒有任何版本')); H.g = {rows, lines}; graph();
 }
+function graph() { // 列高不固定，排好之後才量位置畫線
+  const box = $('#hlist'); box.querySelector('svg')?.remove(); if (!H?.g || !box.offsetHeight || !H.g.rows.length) return;
+  const NS = 'http://www.w3.org/2000/svg', g = document.createElementNS(NS, 'svg'), {rows, lines} = H.g, x = n => 13 + n * 15, y = i => rows[i].b.offsetTop + 21, put = (tag, cls, o) => { const e = document.createElementNS(NS, tag); e.setAttribute('class', cls); for (const k in o) e.setAttribute(k, o[k]); g.append(e); };
+  g.setAttribute('class', 'graph'); g.setAttribute('aria-hidden', 'true'); g.setAttribute('width', x(5)); g.setAttribute('height', box.scrollHeight);
+  const main = rows.flatMap((r, i) => r.v ? [y(i)] : []); put('path', 'l', {d: `M${x(0)} ${main[0]}V${main.at(-1)}`});
+  for (const l of lines) { const a = x(0), b = x(l.lane), n = y(l.node), e = y(l.end), t = l.state === 'merged' ? y(l.top) : 0; put('path', 'l ' + l.state, {d: (t ? `M${a} ${t}C${b} ${t} ${b} ${(t + n) / 2} ${b} ${n}` : `M${b} ${n}`) + `V${Math.max(n, e - 22)}C${b} ${e - 6} ${a + 6} ${e} ${a} ${e}`}); }
+  rows.forEach((r, i) => put('circle', 'd ' + (r.a ? r.a.state : r.v === H.v ? 'now' : ''), {cx: x(r.lane || 0), cy: y(i), r: r.a ? 5 : 6}));
+  box.append(g);
+}
+new ResizeObserver(() => { if ($('#hist').open) graph(); }).observe($('#hlist'));
 async function pick(v) {
   const h = H; h.v = v; hlist(); $('#hist').classList.add('show'); $('#hview').classList.remove('none');
   $('#hname').value = v.label; $('#hback2').hidden = v === h.all[0] && h.f.saved && !h.f.dirty; $('#hdoc').replaceChildren(el('p', 'wait', '讀取中'));
