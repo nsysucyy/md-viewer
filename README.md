@@ -1,15 +1,18 @@
 # md.on4g.org：Markdown 瀏覽器
 
-一進去就能貼 Markdown 原始碼看排版，也能開檔案、資料夾或拖放，都不用登入。按「編輯」走 on4g SSO，存在自己的「我的文件」。
+一進去就能貼 Markdown 原始碼看排版，也能開檔案、資料夾或拖放，都不用登入。按「編輯」走 on4g SSO，直接在排版上改，存在自己的「我的文件」。
 
 - `serve.py`：只用 Python 標準函式庫。靜態頁＋`/api/me`、`/api/docs`，資料在 sqlite，每次查詢都限定 owner。
-- `public/`：前端。函式庫放本機 `vendor/`：marked 18.4.0、DOMPurify 3.5.1、highlight.js 11.12.0。
+- `public/app.js`：開檔、清單、登入存檔。`editor.js`：排版編輯器（contenteditable，不靠大型框架）。`math.js`：LaTeX 語法與 KaTeX。
+- 函式庫放本機 `vendor/`：marked 18.4.0、DOMPurify 3.5.1、highlight.js 11.12.0、KaTeX 0.19.1（只留 woff2 字型）、turndown 7.2.5。
+- **編輯器原則**：每個最上層區塊記著自己的原始碼，畫面沒變就原樣寫回，只有改過的區塊才用 turndown 重轉。含 HTML 標籤的區塊鎖住，只能在原始碼模式改。
 - 靜態檔的 `?v=` 由伺服器依內容雜湊產生，改版不用手動加號碼。
 
 ## 不能放掉的規則
 
 - 頁面與 SSO 同站，貼進來的 HTML 一律過 DOMPurify，CSP 不准 inline script。不要加 `unsafe-inline`。
 - 寫入 API 必須比對 `Origin`，因為其他 `*.on4g.org` 的請求也會帶 SSO cookie。
+- KaTeX 一定要用 `katex.render`（DOM 寫入），不要用 `renderToString`，否則 inline style 會被 CSP 擋掉。
 - 沒登入的內容只放 `sessionStorage`，不要改成 `localStorage`（使用者會用公用電腦）。
 
 ## 測試
@@ -17,6 +20,7 @@
 ```bash
 python3 test/test_serve.py
 node test/ui.js
+node test/editor.js 任何真實的.md
 ```
 
 ## 上線步驟

@@ -14,9 +14,9 @@ SSO_ME = E("SSO_ME_URL", "http://192.168.8.1:8088/api/internal/sso-me")
 DB = E("MD_DB", "/var/lib/on4g-md/md.sqlite")
 PUBLIC = Path(__file__).resolve().parent / "public"
 MAX_TEXT, MAX_BODY, MAX_DOCS = 2_000_000, 13_000_000, 500  # JSON 跳脫後最多約 6 倍
-TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".txt": "text/plain"}
+TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".txt": "text/plain", ".woff2": "font/woff2"}
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; "
-       "font-src https://fonts.gstatic.com; img-src 'self' https: data: blob:; connect-src 'self'; "
+       "font-src 'self' https://fonts.gstatic.com; img-src 'self' https: data: blob:; connect-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
@@ -91,7 +91,7 @@ class H(BaseHTTPRequestHandler):
 
     def reply(self, code, body, ctype, cache="no-store"):
         self.send_response(code)
-        for k, v in (("Content-Type", ctype + "; charset=utf-8"), ("Content-Length", str(len(body))), ("Cache-Control", cache),
+        for k, v in (("Content-Type", ctype if ctype.startswith("font/") else ctype + "; charset=utf-8"), ("Content-Length", str(len(body))), ("Cache-Control", cache),
                      ("Content-Security-Policy", CSP), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer")):
             self.send_header(k, v)
         if code >= 400:
@@ -145,7 +145,7 @@ class H(BaseHTTPRequestHandler):
                 b = STATIC.get(path)
                 if b is None:
                     return self.reply(404, "找不到這一頁".encode(), "text/plain")
-                versioned = "?v=" in self.path
+                versioned = "?v=" in self.path or path.endswith(".woff2")
                 return self.reply(200, b, TYPES.get(Path(path).suffix, "text/html" if path == "/" else "application/octet-stream"),
                                   "public, max-age=31536000, immutable" if versioned else "no-cache")
             self.api(path)

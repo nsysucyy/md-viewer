@@ -3,19 +3,19 @@
 <head>
 <meta charset="utf-8">
 <title>Markdown 瀏覽器</title>
-<meta name="description" content="貼上 Markdown 原始碼或打開 .md 檔，直接看排版好的文件。登入後可以編輯並存在自己的帳號。">
+<meta name="description" content="貼上 Markdown 原始碼或打開 .md 檔，直接看排版好的文件，支援 LaTeX 公式。登入後可以直接在排版上編輯，存在自己的帳號。">
 <link rel="icon" href="icon.svg">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@700;900&display=swap">
+<link rel="stylesheet" href="vendor/katex/katex.css?v={v}">
 <link rel="stylesheet" href="style.css?v={v}">
 </head>
 <body>
 <header>
-  <h1>Markdown 瀏覽器</h1>
-  <button id="menu" aria-expanded="false" aria-controls="nav">清單</button>
-  <button id="bpaste">貼上</button>
-  <button id="bdir">資料夾</button>
-  <button id="bfile">開啟檔案</button>
+  <button id="menu" data-i="menu" aria-label="檔案與大綱" aria-expanded="false" aria-controls="nav"></button>
+  <h1><button id="logo"><img src="icon.svg" alt="" width="28" height="28">Markdown 瀏覽器</button></h1>
+  <div id="newbox"><button id="new" data-i="plus" aria-expanded="false" aria-controls="drop" aria-label="新增"><span>新增</span></button>
+    <div id="drop" hidden><button id="bpaste">貼上原始碼</button><button id="bfile">開啟檔案</button><button id="bdir">開啟資料夾</button><button id="bblank">空白文件</button></div></div>
   <button id="login" hidden>登入</button><span id="who" hidden></span>
   <input id="ffile" type="file" multiple hidden><input id="fdir" type="file" webkitdirectory multiple hidden>
 </header>
@@ -29,22 +29,33 @@
 <div id="shade"></div>
 <main tabindex="-1">
   <section id="start">
-    <h2>貼上 Markdown 原始碼</h2>
-    <textarea id="text" aria-label="Markdown 原始碼" placeholder="# 貼在這裡，馬上排版" spellcheck="false" autofocus></textarea>
-    <div class="acts"><button id="help">看範例</button><button id="ok" class="go">看排版</button></div>
-    <p>也可以按上面的「開啟檔案」選 .md，電腦上能直接拖進來。沒登入時內容只留在這個分頁，關掉就清掉。</p>
+    <h2>貼上原始碼，馬上排好版</h2>
+    <textarea id="text" aria-label="Markdown 原始碼" placeholder="貼在這張稿紙上" spellcheck="false" autofocus></textarea>
+    <div class="acts"><button id="ok" class="go">看排版</button><button id="sfile">開啟檔案</button><button id="sdir">開啟資料夾</button><button id="sblank">空白文件</button><button id="help">看範例</button></div>
+    <p>支援表格、程式碼和 LaTeX 公式，電腦上可以直接把檔案拖進來。沒登入時內容只留在這個分頁，關掉就清掉。</p>
   </section>
   <div id="doc" hidden>
-    <div class="bar"><span id="path"></span><input id="name" aria-label="檔名" hidden>
-      <button id="small" aria-label="縮小文字">A−</button><button id="big" aria-label="放大文字">A＋</button><button id="src" aria-pressed="false">原始碼</button><button id="copy">複製</button>
-      <button id="view" hidden>預覽</button><button id="done" hidden>完成</button><button id="edit" class="go">編輯</button><button id="save" class="go" hidden>儲存</button></div>
+    <div class="top"><div class="bar"><span id="path"></span><input id="name" aria-label="檔名" hidden>
+      <button id="small" aria-label="縮小文字">A−</button><button id="big" aria-label="放大文字">A＋</button><button id="src" data-i="src" aria-label="看原始碼" title="看原始碼" aria-pressed="false"></button><button id="copy" data-i="copy" aria-label="複製原始碼" title="複製原始碼"></button>
+      <button id="done" hidden>完成</button><button id="edit" class="go">編輯</button><button id="save" class="go" hidden>儲存</button></div>
+      <div id="tools" hidden><div class="seg"><button id="mv">排版</button><button id="ms">原始碼</button></div><button id="view" data-i="eye" aria-pressed="false">預覽</button><div id="fmt"><button data-c="undo" data-i="undo" title="復原" aria-label="復原"></button><button data-c="redo" data-i="redo" title="重做" aria-label="重做"></button><i></i><button data-c="h1" title="大標題">H1</button><button data-c="h2" title="中標題">H2</button><button data-c="h3" title="小標題">H3</button><i></i><button data-c="bold" title="粗體" aria-label="粗體"><b>B</b></button><button data-c="italic" title="斜體" aria-label="斜體"><em>I</em></button><button data-c="strike" title="刪除線" aria-label="刪除線"><s>S</s></button><button data-c="code" data-i="src" title="行內程式碼" aria-label="行內程式碼"></button><button data-c="link" data-i="link" title="連結" aria-label="連結"></button><i></i><button data-c="ul" data-i="ul" title="項目清單" aria-label="項目清單"></button><button data-c="ol" data-i="ol" title="編號清單" aria-label="編號清單"></button><button data-c="task" data-i="task" title="待辦清單" aria-label="待辦清單"></button><button data-c="quote" data-i="quote" title="引用" aria-label="引用"></button><i></i><button data-c="math" data-i="math" title="數學公式" aria-label="數學公式"></button><button data-c="table" data-i="table" title="表格" aria-label="表格"></button><button data-c="image" data-i="image" title="圖片" aria-label="圖片"></button><button data-c="pre" data-i="pre" title="程式碼區塊" aria-label="程式碼區塊"></button><button data-c="hr" data-i="hr" title="分隔線" aria-label="分隔線"></button></div>
+        <div id="tbl" hidden><button data-c="row">加一列</button><button data-c="col">加一欄</button><button data-c="delrow">刪這列</button><button data-c="delcol">刪這欄</button><button data-c="deltable">刪表格</button></div></div></div>
     <div id="pair"><textarea id="ed" aria-label="編輯原始碼" spellcheck="false" hidden></textarea><article></article></div>
   </div>
 </main>
+<dialog id="box"><h2></h2>
+  <label id="b1l" for="b1"></label><input id="b1" inputmode="url" autocapitalize="off" autocomplete="off"><textarea id="bm" aria-label="LaTeX 公式" rows="3" spellcheck="false" autocapitalize="off" placeholder="\frac{a}{b}"></textarea>
+  <div id="bmore"><div id="bshow" class="math"></div><label><input type="checkbox" id="bbig">獨立一行</label></div>
+  <label id="b2l" for="b2"></label><input id="b2" autocomplete="off">
+  <div class="acts"><button id="bdel">移除</button><button id="bno">取消</button><button id="bok" class="go">套用</button></div></dialog>
 <div id="say" role="status" hidden></div>
 <script src="vendor/marked.js?v={v}"></script>
 <script src="vendor/purify.js?v={v}"></script>
 <script src="vendor/highlight.js?v={v}"></script>
+<script src="vendor/katex/katex.js?v={v}"></script>
+<script src="vendor/turndown.js?v={v}"></script>
+<script src="math.js?v={v}"></script>
+<script src="editor.js?v={v}"></script>
 <script src="app.js?v={v}"></script>
 </body>
 </html>
