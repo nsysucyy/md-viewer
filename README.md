@@ -5,6 +5,11 @@
 - `serve.py`：只用 Python 標準函式庫。靜態頁＋`/api/me`、`/api/docs`，資料在 sqlite，每次查詢都限定 owner。
 - `public/app.js`：開檔、清單、登入存檔。`editor.js`：排版編輯器（contenteditable，不靠大型框架）。`math.js`：LaTeX 語法與 KaTeX。
 - 函式庫放本機 `vendor/`：marked 18.4.0、DOMPurify 3.5.1、highlight.js 11.12.0、KaTeX 0.19.1（只留 woff2 字型）、turndown 7.2.5。
+- `store.py`：文件儲存。sqlite 放目前內容、順序和索引；每個帳號一個 git bare repo（`repos/<帳號雜湊>.git`）放每一版內容。
+  - 停筆 3 秒只存草稿（`docs.text`）；按「儲存」、按「完成」或停筆 10 分鐘才 commit 成一版。
+  - 兩邊都改過用 `git merge-file` 三方合併，同一段都改才問人。
+  - `versions` 表記著每一版的 blob，repo 隨時能重建；「永久刪除」就是拿掉那份文件的紀錄後整個重建，舊內容不會留在 git 裡。但 `deploy.sh` 換版前的備份（NUC `/root/on4g-md-backup`）裡還會有，直到輪替掉。
+  - 分享連結 `/s/<token>` 預設沒有；只給最後一版，不給草稿、歷史、帳號名稱；刪除文件就失效，救回來也不會自動恢復。
 - **編輯器原則**：每個最上層區塊記著自己的原始碼，畫面沒變就原樣寫回，只有改過的區塊才用 turndown 重轉。含 HTML 標籤的區塊鎖住，只能在原始碼模式改。
 - 靜態檔的 `?v=` 由伺服器依內容雜湊產生，改版不用手動加號碼。
 
@@ -21,6 +26,7 @@
 python3 test/test_serve.py
 node test/ui.js
 node test/editor.js 任何真實的.md
+node test/cloud.js
 ```
 
 ## 上線步驟

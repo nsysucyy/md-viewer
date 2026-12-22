@@ -1,5 +1,5 @@
 """python3 md/test/test_serve.py：用假的 SSO 測 API 權限、Origin、版本衝突、限制。"""
-import http.client, json, os, sys, tempfile, threading, unittest
+import http.client, json, os, sqlite3, subprocess, sys, tempfile, threading, time, unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -7,7 +7,7 @@ from pathlib import Path
 class SSO(BaseHTTPRequestHandler):
     def do_GET(self):
         t = self.headers.get("Cookie", "").removeprefix("on4g_sso=")
-        b = json.dumps({"authenticated": t in ("amy", "bob"), "username": t, "role": "user"}).encode()
+        b = json.dumps({"authenticated": t in ("amy", "bob", "carol", "dan", "eve"), "username": t, "role": "user"}).encode()
         self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 
     def log_message(self, *a): pass
@@ -22,7 +22,7 @@ tmp = tempfile.TemporaryDirectory()
 os.environ |= {"SSO_ME_URL": f"http://127.0.0.1:{sso.server_port}/", "MD_DB": tmp.name + "/t.sqlite", "MD_ORIGIN": "https://md.test"}
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import serve
-serve.init(); web = up(serve.H)
+st = serve.store; st.init(); web = up(serve.H)
 
 
 def call(m, p, user=None, data=None, origin="https://md.test", ctype="application/json"):
@@ -31,6 +31,10 @@ def call(m, p, user=None, data=None, origin="https://md.test", ctype="applicatio
     if data is not None: h |= {"Origin": origin, "Content-Type": ctype}
     c.request(m, p, json.dumps(data) if data is not None else None, h); r = c.getresponse(); b = r.read(); c.close()
     return r.status, (json.loads(b) if "json" in r.headers["Content-Type"] else b), r.headers
+
+
+import store as store_mod
+store_blob = lambda t: store_mod.blob_id(t.encode())
 
 
 class T(unittest.TestCase):
@@ -61,10 +65,89 @@ class T(unittest.TestCase):
         self.assertEqual(call("POST", "/api/docs", "amy", {"name": "x", "text": "a" * 2_000_001})[0], 413)
         self.assertEqual(call("POST", "/api/docs", "amy", {"name": "x", "text": "\ud800"})[0], 400)
         self.assertEqual(call("POST", "/api/docs", "amy", {"name": 1, "text": "a"})[0], 400)
-        old, serve.MAX_DOCS = serve.MAX_DOCS, 1
+        import store; old, store.MAX_DOCS = store.MAX_DOCS, 1
         try:
-            self.assertEqual(call("POST", "/api/docs", "bob", self.D)[0], 201); self.assertEqual(call("POST", "/api/docs", "bob", self.D)[0], 409)
-        finally: serve.MAX_DOCS = old
+            self.assertEqual(call("POST", "/api/docs", "carol", self.D)[0], 201); self.assertEqual(call("POST", "/api/docs", "carol", self.D)[0], 409)
+        finally: store.MAX_DOCS = old
+
+    def new(self, user="amy", commit=True, **k):
+        d = call("POST", "/api/docs", user, self.D | k | {"commit": commit})[1]; return d, "/api/docs/" + d["id"]
+
+    def log(self, user):
+        return subprocess.run(["git", "-C", str(st.repo(user)), "log", "--all", "-p", "--format=%s"], capture_output=True, text=True, check=True).stdout
+
+    def test_versions(self):
+        d, p = self.new(commit=False); self.assertFalse(d["saved"]); self.assertEqual(call("GET", p + "/versions", "amy")[1], [])
+        d = call("PUT", p, "amy", {"name": "a.md", "text": "一\n\n二\n", "rev": 1, "commit": True})[1]; self.assertTrue(d["saved"])
+        d = call("PUT", p, "amy", {"name": "b/\"c\".md", "text": "一\n\n三\n", "rev": 2, "commit": True, "label": "交出去"})[1]
+        v = call("GET", p + "/versions", "amy")[1]; self.assertEqual([x["label"] for x in v], ["交出去", ""])
+        x = call("GET", f"{p}/versions/{v[0]['seq']}", "amy")[1]; self.assertEqual((x["before"], x["text"]), ("一\n\n二\n", "一\n\n三\n"))
+        self.assertEqual([call("GET", f"{p}/versions/{v[0]['seq']}", "bob")[0], call("GET", p + "/versions", "bob")[0], call("PUT", f"{p}/versions/{v[0]['seq']}", "bob", {"label": "x"})[0]], [404] * 3)
+        self.assertEqual(call("PUT", f"{p}/versions/{v[1]['seq']}", "amy", {"label": "初稿"})[0], 200)
+        o, q = self.new(); self.assertEqual(call("GET", f"{q}/versions/{v[0]['seq']}", "amy")[0], 404)  # 不能拿別份文件的版本號
+
+    def test_idle_draft_becomes_version(self):
+        d, p = self.new(); call("PUT", p, "amy", self.D | {"text": "草稿", "rev": 1})
+        st.sweep(); self.assertEqual(len(call("GET", p + "/versions", "amy")[1]), 1)
+        st.sweep(time.time() + 700); self.assertEqual(len(call("GET", p + "/versions", "amy")[1]), 2); self.assertTrue(call("GET", p, "amy")[1]["saved"])
+
+    def test_merge(self):
+        base = "一\n\n二\n\n三\n"; d, p = self.new(text=base)
+        call("PUT", p, "amy", self.D | {"text": "一A\n\n二\n\n三\n", "rev": 1})
+        m = call("POST", p + "/merge", "amy", {"base": base, "text": "一\n\n二\n\n三B\n"})[1]; self.assertEqual((m["conflicts"], m["text"], m["rev"]), (0, "一A\n\n二\n\n三B\n", 2))
+        clash = {"base": base, "text": "一X\n\n二\n\n三B\n"}; m = call("POST", p + "/merge", "amy", clash)[1]; self.assertEqual((m["conflicts"], m["text"], m["parts"], m["theirs"]), (1, None, [{"mine": "一X\n", "theirs": "一A\n"}], "一A\n\n二\n\n三\n"))
+        self.assertEqual([call("POST", p + "/merge", "amy", clash | {"prefer": k})[1]["text"].split("\n\n二")[0] for k in ("mine", "theirs", "both")], ["一X", "一A", "一X\n\n一A"])
+        self.assertEqual(call("POST", p + "/merge", "bob", clash)[0], 404)
+
+    def test_trash_and_purge(self):
+        keep, _ = self.new("dan", name="留.md", text="留下來"); call("PUT", _, "dan", {"name": "留2.md", "text": "留下來二", "rev": 1, "commit": True})
+        d, p = self.new("dan", text="機密內容"); t = p.replace("docs", "trash")
+        self.assertEqual(call("DELETE", t, "dan", {})[0], 404)  # 要先丟到最近刪除
+        self.assertEqual(call("DELETE", p, "dan", {})[0], 200); self.assertEqual(call("GET", p, "dan")[0], 404); self.assertEqual([x["id"] for x in call("GET", "/api/trash", "dan")[1]], [d["id"]])
+        self.assertEqual([call("POST", t, "bob", {})[0], call("DELETE", t, "bob", {})[0]], [404, 404])
+        self.assertEqual(call("POST", t, "dan", {})[0], 200); self.assertEqual(call("GET", p, "dan")[1]["text"], "機密內容")
+        call("DELETE", p, "dan", {}); self.assertIn("機密內容", self.log("dan")); blob = store_blob("機密內容")
+        self.assertEqual(call("DELETE", t, "dan", {})[0], 200); g = self.log("dan"); self.assertNotIn("機密", g); self.assertIn("留下來二", g)
+        self.assertNotEqual(subprocess.run(["git", "-C", str(st.repo("dan")), "cat-file", "-e", blob], capture_output=True).returncode, 0)
+        self.assertFalse(any("機密內容".encode() in f.read_bytes() for f in Path(tmp.name).glob("t.sqlite*")))
+        v = call("GET", _ + "/versions", "dan")[1]; self.assertEqual(call("GET", f"{_}/versions/{v[1]['seq']}", "dan")[1]["text"], "留下來")
+        self.assertEqual(call("PUT", _, "dan", {"name": "留2.md", "text": "再改", "rev": 2, "commit": True})[0], 200); subprocess.run(["git", "-C", str(st.repo("dan")), "fsck", "--strict"], check=True, capture_output=True)
+
+    def test_merge_both_keeps_lists_tight(self):
+        d, p = self.new(text="- 一\n"); call("PUT", p, "amy", self.D | {"text": "- 乙\n", "rev": 1})
+        self.assertEqual(call("POST", p + "/merge", "amy", {"base": "- 一\n", "text": "- 甲", "prefer": "both"})[1]["text"].replace("\n\n", "\n").strip(), "- 甲\n- 乙")
+
+    def test_order(self):
+        ids = [self.new("eve", name=n)[0]["id"] for n in "abc"]; now = lambda: "".join(x["name"] for x in call("GET", "/api/docs", "eve")[1])
+        self.assertEqual(now(), "cba"); self.assertEqual(call("PUT", "/api/order", "eve", {"ids": [ids[0], ids[2], ids[1]]})[0], 200); self.assertEqual(now(), "acb")
+        call("PUT", "/api/docs/" + ids[1], "eve", {"name": "b", "text": "改", "rev": 1, "commit": True}); self.assertEqual(now(), "acb")  # 編輯不會跳到最上面
+        self.new("eve", name="d"); self.assertEqual(now(), "dacb"); call("PUT", "/api/order", "eve", {"ids": [ids[1], ids[0], ids[2], "x"]}); self.assertEqual(now(), "dbac")
+        self.assertEqual(call("PUT", "/api/order", "bob", {"ids": ids})[0], 200); self.assertEqual(now(), "dbac"); self.assertEqual(call("PUT", "/api/order", "eve", {"ids": "x"})[0], 400)
+        call("DELETE", "/api/docs/" + ids[2], "eve", {}); call("POST", "/api/trash/" + ids[2], "eve", {}); self.assertEqual(now(), "cdba")
+
+    def test_interrupted_rebuild(self):
+        d, p = self.new("dan", text="中斷"); r = st.repo("dan"); r.rename(r.with_suffix(".old")); (st.repos / "rebuild-x").mkdir()
+        st.init(); v = call("GET", p + "/versions", "dan")[1]; self.assertEqual(call("GET", f"{p}/versions/{v[0]['seq']}", "dan")[1]["text"], "中斷"); self.assertEqual([x.name for x in st.repos.iterdir() if x.suffix != ".git"], [])
+
+    def test_share(self):
+        d, p = self.new(text="公開版"); self.assertEqual(call("GET", p + "/share", "amy")[1]["token"], None)
+        self.assertEqual(call("PUT", p + "/share", "bob", {"on": True})[0], 404); self.assertEqual(call("PUT", p + "/share", "amy", {"on": True, "days": 999})[0], 400)
+        k = call("PUT", p + "/share", "amy", {"on": True, "days": 7})[1]; u = "/api/share/" + k["token"]
+        call("PUT", p, "amy", self.D | {"text": "還沒存的草稿", "rev": 1}); s, x, h = call("GET", u); self.assertEqual((s, x["text"], sorted(x)), (200, "公開版", ["name", "text", "updated"]))
+        self.assertIn("noindex", call("GET", "/s/" + k["token"])[2]["X-Robots-Tag"])
+        self.assertEqual(call("PUT", p + "/share", "amy", {"on": True})[1]["token"], k["token"])
+        st.run("UPDATE docs SET share_until=1 WHERE id=?", d["id"]); self.assertEqual(call("GET", u)[0], 404)
+        n = call("PUT", p + "/share", "amy", {"on": True})[1]["token"]; self.assertNotEqual(n, k["token"]); self.assertEqual(call("GET", "/api/share/" + n)[0], 200)
+        call("PUT", p + "/share", "amy", {"on": False}); self.assertEqual(call("GET", "/api/share/" + n)[0], 404)
+        n = call("PUT", p + "/share", "amy", {"on": True})[1]["token"]; call("DELETE", p, "amy", {}); self.assertEqual(call("GET", "/api/share/" + n)[0], 404)
+        call("POST", p.replace("docs", "trash"), "amy", {}); self.assertEqual(call("GET", "/api/share/" + n)[0], 404)  # 救回來不會自動恢復分享
+
+    def test_migrate_old_db(self):
+        f = tmp.name + "/old/md.sqlite"; os.mkdir(tmp.name + "/old"); c = sqlite3.connect(f)
+        c.execute("CREATE TABLE docs(id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL, rev INTEGER NOT NULL, updated INTEGER NOT NULL)")
+        c.executemany("INSERT INTO docs VALUES(?,?,?,?,?,?)", [("a" * 16, "u", "同名.md", "甲", 3, 1), ("b" * 16, "u", "同名.md", "乙", 1, 1)]); c.commit(); c.close()
+        s = store_mod.Store(f); s.init(); s.init(); self.assertEqual([len(s.versions("u", x * 16)) for x in "ab"], [1, 1]); self.assertEqual(s.get("u", "a" * 16)["rev"], 3); self.assertEqual([x["id"][0] for x in s.list("u")], ["a", "b"]); s.order("u", ["b" * 16, "a" * 16]); s.init(); self.assertEqual([x["id"][0] for x in s.list("u")], ["b", "a"])
+        self.assertEqual({r["path"] for r in s.run("SELECT path FROM docs")}, {"同名.md", "同名 (2).md"})
 
     def test_static(self):
         self.assertEqual(call("GET", "/../serve.py")[0], 404)

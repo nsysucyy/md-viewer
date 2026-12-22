@@ -423,5 +423,5 @@ const Visual = (() => {
     document.addEventListener('selectionchange', () => { if (doc) state(); });
   }
   return {init, load, dump, quiet, commit, cmds, act, range, at, formula, insertInline, insertBlocks, mk, caret,
-    flush: () => { if (doc && timer) commit(); }, stop: () => { if (doc) { commit(); doc = null; } }, get on() { return !!doc; }, toMd};
+    flush: () => { if (doc && timer) commit(); }, get busy() { return composing; }, stop: () => { if (doc) { commit(); doc = null; } }, get on() { return !!doc; }, toMd};
 })();

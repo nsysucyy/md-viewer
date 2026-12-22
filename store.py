@@ -1,0 +1,337 @@
+"""文件儲存：sqlite 放目前內容與索引，每個帳號一個 git bare repo 放每一版內容。
+
+草稿（自動儲存）只更新 docs.text；真正「儲存」或停筆 10 分鐘才 commit 成一版。
+versions 表記著每一版的 blob，所以整個 repo 隨時能重建：永久刪除就是「少了那份文件，重建一次」。
+"""
+import hashlib, os, re, secrets, shutil, sqlite3, subprocess, tempfile, threading, time
+from pathlib import Path
+
+MAX_DOCS, IDLE = 500, 600
+ENV = {"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": "/nonexistent", "LC_ALL": "C.UTF-8", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+WHO = "md.on4g.org <noreply@md.on4g.org>"
+
+
+class Err(Exception):
+    def __init__(self, code, msg, **extra):
+        super().__init__(msg)
+        self.code, self.msg, self.extra = code, msg, extra
+
+
+def blob_id(data):
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def git(*args, data=None, ok=(0,)):
+    r = subprocess.run(["git", *args], input=data, capture_output=True, env=ENV, timeout=120)
+    if r.returncode not in ok:
+        raise RuntimeError(f"git {args[0]} 失敗 {r.returncode}: {r.stderr.decode(errors='replace')[:300]}")
+    return r
+
+
+class Store:
+    def __init__(self, path):
+        self.path, self.repos = str(path), Path(path).parent / "repos"
+        self.locks, self.guard = {}, threading.Lock()
+
+    def lock(self, user):
+        with self.guard:
+            return self.locks.setdefault(user, threading.RLock())
+
+    def db(self):
+        c = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA secure_delete=ON")
+        return c
+
+    def run(self, sql, *a):
+        c = self.db()
+        try:
+            cur = c.execute(sql, a)
+            return cur.fetchall() if cur.description else cur.rowcount
+        finally:
+            c.close()
+
+    def one(self, sql, *a):
+        r = self.run(sql, *a)
+        return r[0] if r else None
+
+    def init(self):
+        self.repos.mkdir(parents=True, exist_ok=True)
+        c = self.db()
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("""CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL,
+                     text TEXT NOT NULL, rev INTEGER NOT NULL, updated INTEGER NOT NULL)""")
+        have = {r["name"] for r in c.execute("PRAGMA table_info(docs)")}
+        for col in ("path TEXT", "deleted INTEGER", "share TEXT", "share_until INTEGER", "head TEXT", "pos INTEGER"):  # head＝最後一版的 blob
+            if col.split()[0] not in have:
+                c.execute("ALTER TABLE docs ADD COLUMN " + col)
+        # 我的文件的順序：pos 小的在上面。舊資料照最近更新排一次，之後只有使用者自己拖才會動
+        c.execute("""UPDATE docs SET pos=(SELECT COUNT(*) FROM docs d WHERE d.owner=docs.owner AND (d.updated>docs.updated OR d.updated=docs.updated AND d.id<docs.id))
+                     WHERE owner IN (SELECT owner FROM docs WHERE pos IS NULL)""")
+        c.execute("CREATE INDEX IF NOT EXISTS docs_owner ON docs(owner, updated)")
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS docs_share ON docs(share) WHERE share IS NOT NULL")
+        # blob 空字串＝這一筆是「刪除」
+        c.execute("""CREATE TABLE IF NOT EXISTS versions(seq INTEGER PRIMARY KEY AUTOINCREMENT, doc TEXT NOT NULL, owner TEXT NOT NULL,
+                     name TEXT NOT NULL, path TEXT NOT NULL, blob TEXT NOT NULL, at INTEGER NOT NULL, label TEXT NOT NULL DEFAULT '')""")
+        c.execute("CREATE INDEX IF NOT EXISTS versions_doc ON versions(doc, seq)")
+        for d in self.repos.glob("*.old"):  # 重建到一半被中斷：新的還沒就位就換回舊的
+            d.with_suffix(".git").exists() or d.rename(d.with_suffix(".git"))
+        for d in [*self.repos.glob("*.old"), *self.repos.glob("rebuild-*")]:
+            shutil.rmtree(d, ignore_errors=True)
+        old = c.execute("SELECT id, owner FROM docs WHERE head IS NULL AND deleted IS NULL").fetchall()
+        c.close()
+        for r in old:
+            self.version(r["owner"], r["id"])
+
+    # ───── git ─────
+    def repo(self, user):
+        return self.repos / (hashlib.sha256(user.encode()).hexdigest()[:32] + ".git")
+
+    @staticmethod
+    def commit_stream(ref, first, msg, at, changes):
+        m = msg.encode()
+        out = [b"commit %s\ncommitter %s %d +0800\ndata %d\n%s\n" % (ref, WHO.encode(), at, len(m), m)]
+        if first:
+            out.append(first)
+        for path, data in changes:
+            p = b'"' + path.encode().replace(b"\\", b"\\\\").replace(b'"', b'\\"') + b'"'
+            out.append(b"D %s\n" % p if data is None else b"M 100644 inline %s\ndata %d\n%s\n" % (p, len(data), data))
+        return b"".join(out)
+
+    def git_commit(self, user, msg, at, changes):
+        d = self.repo(user)
+        if not d.exists():
+            git("init", "-q", "--bare", "-b", "main", str(d))
+        has = git("-C", str(d), "rev-parse", "-q", "--verify", "refs/heads/main", ok=(0, 1)).returncode == 0
+        git("-C", str(d), "fast-import", "--quiet", data=self.commit_stream(b"refs/heads/main", b"from refs/heads/main^0\n" if has else b"", msg, at, changes))
+
+    def read(self, user, blob):
+        return git("-C", str(self.repo(user)), "cat-file", "blob", blob).stdout.decode()
+
+    def free_path(self, user, did, name):
+        """repo 裡的檔名：好讀、不重複、不含目錄。"""
+        base = re.sub(r'[\\:*?"<>|]', "_", name.replace("/", "／")).strip(". ") or "未命名"
+        base, ext = (base[:-3], ".md") if base.lower().endswith(".md") else (base, ".md")
+        while len(base.encode()) > 180:
+            base = base[:-1]
+        used = {r["path"].casefold() for r in self.run("SELECT path FROM docs WHERE owner=? AND id<>? AND path IS NOT NULL AND deleted IS NULL", user, did)}
+        p, i = base + ext, 2
+        while p.casefold() in used:
+            p, i = f"{base} ({i}){ext}", i + 1
+        return p
+
+    def version(self, user, did, label=""):
+        """把目前內容記成一版；內容和檔名都沒變就不記。"""
+        with self.lock(user):
+            r = self.one("SELECT * FROM docs WHERE id=? AND owner=? AND deleted IS NULL", did, user)
+            if not r:
+                return False
+            data = r["text"].encode()
+            blob, last = blob_id(data), self.one("SELECT name, blob FROM versions WHERE doc=? ORDER BY seq DESC LIMIT 1", did)
+            if last and last["blob"] == blob and last["name"] == r["name"] and not label:
+                self.run("UPDATE docs SET head=? WHERE id=?", blob, did)
+                return False
+            path, now = self.free_path(user, did, r["name"]), int(time.time())
+            ch = [(path, data)]
+            if r["path"] and r["path"] != path and last and last["blob"]:
+                ch.insert(0, (r["path"], None))
+            self.git_commit(user, (label or ("更新 " if last else "新增 ") + r["name"]), now, ch)
+            c = self.db()
+            try:
+                c.execute("BEGIN IMMEDIATE")
+                c.execute("INSERT INTO versions(doc,owner,name,path,blob,at,label) VALUES(?,?,?,?,?,?,?)", (did, user, r["name"], path, blob, now, label))
+                c.execute("UPDATE docs SET path=?, head=? WHERE id=?", (path, blob, did))
+                c.execute("COMMIT")
+            finally:
+                c.close()
+            return True
+
+    def rebuild(self, user):
+        """照 versions 表重新產生整個 repo（永久刪除之後用），舊物件整包丟掉。"""
+        d = self.repo(user)
+        rows = self.run("SELECT * FROM versions WHERE owner=? ORDER BY seq", user)
+        tmp = Path(tempfile.mkdtemp(prefix="rebuild-", dir=self.repos))
+        try:
+            if rows:
+                git("init", "-q", "--bare", "-b", "main", str(tmp))
+                ids = list(dict.fromkeys(r["blob"] for r in rows if r["blob"]))
+                raw, pos, data = git("-C", str(d), "cat-file", "--batch", data="\n".join(ids).encode() + b"\n").stdout, 0, {}
+                for i in ids:
+                    nl = raw.index(b"\n", pos)
+                    size = int(raw[pos:nl].split()[2])
+                    data[i] = raw[nl + 1:nl + 1 + size]
+                    pos = nl + size + 2
+                live, out = {}, []
+                for r in rows:
+                    ch, old = [], live.get(r["doc"])
+                    if old and old != r["path"] or not r["blob"]:
+                        ch.append((old or r["path"], None))
+                    if r["blob"]:
+                        ch.append((r["path"], data[r["blob"]]))
+                        live[r["doc"]] = r["path"]
+                    else:
+                        live.pop(r["doc"], None)
+                    out.append(self.commit_stream(b"refs/heads/main", b"", r["label"] or "更新 " + r["name"], r["at"], ch))
+                git("-C", str(tmp), "fast-import", "--quiet", data=b"".join(out))
+            old = d.with_suffix(".old")
+            if d.exists():
+                d.rename(old)
+            if rows:
+                tmp.rename(d)
+            shutil.rmtree(old, ignore_errors=True)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    # ───── 文件 ─────
+    def get(self, user, did, deleted=False):
+        r = self.one("SELECT * FROM docs WHERE id=? AND owner=? AND (deleted IS NOT NULL)=?", did, user, deleted)
+        if not r:
+            raise Err(404, "這份文件不存在或已刪除")
+        return r
+
+    @staticmethod
+    def info(r, text=False):
+        o = {"id": r["id"], "name": r["name"], "rev": r["rev"], "updated": r["updated"], "saved": r["head"] == blob_id(r["text"].encode()),
+             "shared": bool(r["share"]) and (not r["share_until"] or r["share_until"] > time.time())}
+        if text:
+            o["text"] = r["text"]
+        return o
+
+    def list(self, user, deleted=False):
+        return [self.info(r) for r in self.run("SELECT * FROM docs WHERE owner=? AND (deleted IS NOT NULL)=? ORDER BY CASE WHEN deleted IS NULL THEN pos ELSE -deleted END, id", user, deleted)]
+
+    def order(self, user, ids):
+        """照 ids 重排；ids 沒提到的（別台剛新增的）留在原位。"""
+        with self.lock(user):
+            now = [r["id"] for r in self.run("SELECT id FROM docs WHERE owner=? AND deleted IS NULL ORDER BY pos, id", user)]
+            want = [i for i in dict.fromkeys(ids) if i in now]
+            it, known = iter(want), set(want)
+            new = [next(it) if i in known else i for i in now]
+            c = self.db()
+            try:
+                c.execute("BEGIN IMMEDIATE")
+                c.executemany("UPDATE docs SET pos=? WHERE id=? AND owner=?", [(n, i, user) for n, i in enumerate(new)])
+                c.execute("COMMIT")
+            finally:
+                c.close()
+
+    def save(self, user, did, name, text, rev, commit, label=""):
+        now = int(time.time())
+        with self.lock(user):
+            if not did:
+                did = secrets.token_urlsafe(12)
+                if not self.run("INSERT INTO docs(id,owner,name,text,rev,updated,pos) SELECT ?,?,?,?,1,?,(SELECT COALESCE(MIN(pos),0)-1 FROM docs WHERE owner=?) WHERE (SELECT COUNT(*) FROM docs WHERE owner=?)<?", did, user, name, text, now, user, user, MAX_DOCS):
+                    raise Err(409, f"最多存 {MAX_DOCS} 份，請先到「最近刪除」永久刪掉一些")
+            else:
+                r = self.get(user, did)
+                if type(rev) is not int or r["rev"] != rev:
+                    raise Err(409, "這份文件在別的地方改過了", conflict=True, rev=r["rev"])
+                self.run("UPDATE docs SET name=?,text=?,rev=rev+1,updated=? WHERE id=?", name, text, now, did)
+            warn = ""
+            if commit:
+                try:  # 內容已經存好了，就算記版本失敗也不能讓人以為沒存到
+                    self.version(user, did, label)
+                except Exception as e:
+                    print("記錄版本失敗:", e, flush=True)
+                    warn = "內容已存好，但版本紀錄沒記到，稍後會自動再試"
+            return self.info(self.get(user, did)) | ({"warn": warn} if warn else {})
+
+    def merge(self, user, did, base, mine, prefer):
+        with self.lock(user):
+            r = self.get(user, did)
+            self.version(user, did)  # 先把另一台的內容記成一版，怎麼合都找得回來
+            with tempfile.TemporaryDirectory() as t:
+                for n, s in (("mine", mine), ("base", base), ("theirs", r["text"])):
+                    Path(t, n).write_bytes(s.encode())
+                x = git("merge-file", "-p", "-q", *([{"mine": "--ours", "theirs": "--theirs"}[prefer]] if prefer in ("mine", "theirs") else []),
+                        "--marker-size=31", f"{t}/mine", f"{t}/base", f"{t}/theirs", ok=range(128))
+            out = {"conflicts": x.returncode, "text": None, "rev": r["rev"], "name": r["name"], "theirs": r["text"]}
+            mark = re.compile(r"^<{31} [^\n]*\n(.*?)^={31}\r?\n(.*?)^>{31} [^\n]*(?:\n|\Z)", re.S | re.M)
+            if x.returncode and prefer == "both":
+                line = re.compile(r"\s*([-*+|>]|\d+[.)])")  # 清單、表格、引用接著放就好；一般段落中間要空一行，不然會黏成一段
+                out |= {"conflicts": 0, "text": mark.sub(lambda m: m[1] + ("" if not m[1].strip() or not m[2].strip() or line.match(m[1]) and line.match(m[2]) else "\n") + m[2], x.stdout.decode())}
+            elif x.returncode:
+                parts = mark.findall(x.stdout.decode())
+                out["parts"] = [{"mine": a[:600], "theirs": b[:600]} for a, b in parts[:5]]
+            else:
+                out["text"] = x.stdout.decode()
+            return out
+
+    def trash(self, user, did):
+        with self.lock(user):
+            r = self.get(user, did)
+            self.version(user, did)
+            r, now = self.get(user, did), int(time.time())
+            self.git_commit(user, "刪除 " + r["name"], now, [(r["path"], None)])
+            self.run("INSERT INTO versions(doc,owner,name,path,blob,at) VALUES(?,?,?,?,'',?)", did, user, r["name"], r["path"], now)
+            self.run("UPDATE docs SET deleted=?, share=NULL, share_until=NULL WHERE id=?", now, did)
+
+    def restore(self, user, did):
+        with self.lock(user):
+            self.get(user, did, True)
+            self.run("UPDATE docs SET deleted=NULL, path=NULL, pos=(SELECT MIN(pos)-1 FROM docs WHERE owner=?) WHERE id=?", user, did)
+            self.version(user, did, "從最近刪除救回")
+            return self.info(self.get(user, did))
+
+    def purge(self, user, did):
+        with self.lock(user):
+            self.get(user, did, True)
+            self.run("DELETE FROM versions WHERE doc=? AND owner=?", did, user)
+            self.rebuild(user)
+            self.run("DELETE FROM docs WHERE id=? AND owner=?", did, user)
+            self.run("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    # ───── 版本 ─────
+    def versions(self, user, did):
+        self.get(user, did)
+        return [dict(r) for r in self.run("SELECT seq,name,at,label FROM versions WHERE doc=? AND blob<>'' ORDER BY seq DESC LIMIT 1000", did)]
+
+    def version_text(self, user, did, seq):
+        self.get(user, did)
+        r = self.run("SELECT blob,name FROM versions WHERE doc=? AND blob<>'' AND seq<=? ORDER BY seq DESC LIMIT 2", did, seq)
+        if not r or not self.one("SELECT 1 FROM versions WHERE doc=? AND seq=?", did, seq):
+            raise Err(404, "找不到這一版")
+        return {"name": r[0]["name"], "text": self.read(user, r[0]["blob"]), "before": self.read(user, r[1]["blob"]) if len(r) > 1 else ""}
+
+    def rename_version(self, user, did, seq, label):
+        self.get(user, did)
+        if not self.run("UPDATE versions SET label=? WHERE doc=? AND seq=? AND blob<>''", label, did, seq):
+            raise Err(404, "找不到這一版")
+
+    # ───── 分享 ─────
+    def share(self, user, did, on=None, days=None):
+        with self.lock(user):
+            r = self.get(user, did)
+            if on is False:
+                self.run("UPDATE docs SET share=NULL, share_until=NULL WHERE id=?", did)
+            elif on:
+                if not r["head"]:
+                    self.version(user, did)
+                live = r["share"] and (not r["share_until"] or r["share_until"] > time.time())  # 過期的連結不復活
+                self.run("UPDATE docs SET share=?, share_until=? WHERE id=?", r["share"] if live else secrets.token_urlsafe(18), int(time.time()) + days * 86400 if days else None, did)
+            r = self.get(user, did)
+            live = r["share"] and (not r["share_until"] or r["share_until"] > time.time())
+            return {"token": r["share"] if live else None, "until": r["share_until"] if live else None}
+
+    def shared(self, token):
+        r = self.one("SELECT * FROM docs WHERE share=? AND deleted IS NULL AND (share_until IS NULL OR share_until>?)", token, int(time.time()))
+        v = r and self.one("SELECT name,blob,at FROM versions WHERE doc=? AND blob<>'' ORDER BY seq DESC LIMIT 1", r["id"])
+        if not v:
+            raise Err(404, "這個分享連結已經收回或過期")
+        return {"name": v["name"], "text": self.read(r["owner"], v["blob"]), "updated": v["at"]}
+
+    # ───── 背景：停筆 10 分鐘的草稿記成一版 ─────
+    def sweep(self, now=None):
+        for r in self.run("SELECT id,owner,text,head FROM docs WHERE deleted IS NULL AND updated<?", (now or time.time()) - IDLE):
+            if r["head"] != blob_id(r["text"].encode()):
+                try:
+                    self.version(r["owner"], r["id"])
+                except Exception as e:
+                    print("自動記錄版本失敗:", e, flush=True)
+
+    def tidy(self):
+        for d in self.repos.glob("*.git"):
+            try:
+                git("-C", str(d), "gc", "--auto", "-q")
+            except Exception as e:
+                print("git gc 失敗:", e, flush=True)

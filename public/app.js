@@ -24,7 +24,12 @@ const SAMPLE = {path: '使用說明.md', text: `# 使用說明
 - 點公式或圖片可以修改它
 - 想看原始碼，切到「原始碼」
 
-存好的文件放在「我的文件」，只有你自己看得到，換一台裝置登入也在。
+寫的時候會自動存草稿。按「儲存」會記成一個版本，放在「我的文件」，換一台裝置登入也在。
+
+- **版本紀錄**：看每一版改了什麼，隨時可以還原
+- **兩台裝置一起改**：改不同段會自動合在一起，改到同一段才問你
+- **排順序**：在「我的文件」按住左邊的六個點，上下拖
+- **分享**：平常只有你看得到，要給別人看再建立連結，隨時可以收回
 
 ## 看文件的時候
 
@@ -55,16 +60,16 @@ def hello(name):
     return f"你好，{name}"
 \`\`\`
 `};
-let files = [], cloud = [], me = null, owner = null, cur = '', editing = false, mode = 'visual', vis = null, raw = false, fs = 17, marks = [], at = -1, heads = [], timer;
+let files = [], cloud = [], me = null, owner = null, cur = '', editing = false, mode = 'visual', vis = null, raw = false, shared = null, fs = 17, marks = [], at = -1, heads = [], timer;
 const pics = new Map();
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const say = t => { const s = $('#say'); s.textContent = t; s.hidden = false; clearTimeout(timer); timer = setTimeout(() => s.hidden = true, 3500); };
+const say = t => { const s = $('#say'); s.textContent = t; s.hidden = false; try { s.hidePopover(); s.showPopover(); } catch {} clearTimeout(timer); timer = setTimeout(() => s.hidden = true, 3500); }; // popover：小視窗開著時也看得到
 const copy = t => navigator.clipboard.writeText(t).then(() => say('已複製'), () => say('瀏覽器不允許複製，請長按選取'));
 const nav = on => { document.body.classList.toggle('nav', on); $('#menu').setAttribute('aria-expanded', on); };
 const keyOf = f => f.id ? 'id:' + f.id : f.key, now = () => [...files, ...cloud].find(f => keyOf(f) === cur);
 // sessionStorage：關掉分頁就清掉（公用電腦也安全）；登入來回跳轉時內容還在
-const save = () => { Visual.flush(); try { sessionStorage.setItem(KEY, JSON.stringify({files, drafts: cloud.filter(f => f.dirty), owner, cur, editing, mode})); return true; } catch { return false; } };
+const save = () => { if (shared) return true; Visual.flush(); try { sessionStorage.setItem(KEY, JSON.stringify({files, drafts: cloud.filter(f => f.dirty), owner, cur, editing, mode})); return true; } catch { return false; } };
 const isMd = p => /\.(md|markdown|mdown|mkd|mdx|txt)$/i.test(p), isPic = p => /\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i.test(p);
 
 // 相對路徑：先照所在資料夾找，再從專案根目錄找，最後只比檔名
@@ -84,10 +89,11 @@ function render() {
   const src = editing && mode === 'source';
   $('#start').hidden = !!f; $('#doc').hidden = !f;
   document.body.classList.toggle('editing', editing); document.body.classList.toggle('split', src); if (!src) document.body.classList.remove('prev');
-  for (const [id, on] of [['path', !editing], ['name', editing], ['src', !editing], ['copy', !editing], ['edit', !editing], ['done', editing], ['save', editing], ['tools', editing], ['ed', src]]) $('#' + id).hidden = !on;
+  for (const [id, on] of [['path', !editing], ['name', editing], ['src', !editing], ['copy', !editing], ['edit', !editing && !shared], ['share', !!me && !shared], ['log', !!f?.id && !shared], ['done', editing], ['save', editing], ['tools', editing], ['ed', src]]) $('#' + id).hidden = !on;
   label(); $('#src').setAttribute('aria-pressed', raw);
   if (f && editing && $('#name').value !== f.path) $('#name').value = f.path;
-  body(); list();
+  document.title = f && shared ? f.path : 'Markdown 瀏覽器';
+  body(); list(); stat();
   if (f && editing) { if (mode === 'source' && ed.value !== f.text) ed.value = f.text; mark(); }
 }
 function body() {
@@ -142,7 +148,7 @@ function jump(id) {
 }
 async function open(key) {
   let f = [...files, ...cloud].find(x => keyOf(x) === key); if (!f) return;
-  if (f.text == null) try { Object.assign(f, await api('GET', '/' + f.id)); f.path = f.name; } catch (e) { return say(e.message); }
+  if (f.id && !f.dirty) try { await fresh(f); } catch (e) { if (f.text == null) return say(e.message); }
   cur = key; raw = editing = false; render(); main.scrollTop = 0; save();
 }
 art.onclick = e => {
@@ -159,25 +165,45 @@ art.onclick = e => {
 };
 
 const count = (t, q) => t.toLowerCase().split(q).length - 1, query = () => $('#q').value.trim().toLowerCase();
+let drag = null;
+function grip(f, row) { // 拖把手調順序；鍵盤用上下鍵
+  const g = el('button', 'grip'); g.append(icon('grip')); g.setAttribute('aria-label', '調整「' + f.path + '」的順序，拖曳或按上下鍵'); g.title = '拖曳調整順序'; row.dataset.id = f.id;
+  g.onpointerdown = e => { if (e.button) return; e.preventDefault(); g.focus(); g.setPointerCapture(e.pointerId); drag = {off: e.clientY - row.getBoundingClientRect().top}; row.classList.add('drag'); };
+  g.onpointermove = e => {
+    if (!drag) return; const nav = $('#nav'), box = nav.getBoundingClientRect(); if (e.clientY < box.top + 50) nav.scrollTop -= 12; else if (e.clientY > box.bottom - 50) nav.scrollTop += 12;
+    row.style.transform = ''; const mid = e.clientY - drag.off + row.offsetHeight / 2, half = x => { const r = x.getBoundingClientRect(); return r.top + r.height / 2; };
+    for (let x; (x = row.previousElementSibling) && mid < half(x);) row.after(x); for (let x; (x = row.nextElementSibling) && mid > half(x);) row.before(x); // 搬鄰居、不搬自己，手指才不會放掉
+    row.style.transform = `translateY(${e.clientY - drag.off - row.getBoundingClientRect().top}px)`;
+  };
+  g.onpointerup = g.onpointercancel = () => { if (!drag) return; drag = null; reorder(row.parentElement); };
+  g.onkeydown = e => { const d = {ArrowUp: -1, ArrowDown: 1}[e.key]; if (!d) return; e.preventDefault(); const x = d < 0 ? row.previousElementSibling : row.nextElementSibling; if (!x) return; d < 0 ? row.after(x) : row.before(x); const id = f.id; reorder(row.parentElement); $(`#cloud [data-id="${id}"] .grip`)?.focus(); };
+  return g;
+}
+async function reorder(box) {
+  const ids = [...box.children].map(x => x.dataset.id), was = cloud.map(f => f.id); if (ids.join() === was.join()) return list();
+  cloud.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); list(); save();
+  try { await api('PUT', '', {ids}, '/api/order'); } catch (e) { say('順序沒存到：' + e.message); }
+}
 function list() {
+  if (drag) return;
   const q = query();
   for (const [box, all, mine] of [[$('#files'), files], [$('#cloud'), cloud, true]]) {
     box.replaceChildren();
     for (const f of all) {
       const n = q ? count(f.text || '', q) + count(f.path, q) : 0; if (q && !n) continue;
       const on = keyOf(f) === cur, row = el('div', 'file' + (on ? ' on' : '')), b = el('button', 'open', f.path.split('/').pop()), d = el('button', 'del', '✕');
-      const sub = [f.path.split('/').slice(0, -1).join('/'), f.dirty && '未儲存', mine && new Date(f.updated * 1000).toLocaleDateString('zh-TW'), q && n + ' 處'].filter(Boolean).join(' · ');
+      const sub = [f.path.split('/').slice(0, -1).join('/'), f.dirty ? '未儲存' : mine && !f.saved && '草稿', mine && f.shared && '分享中', mine && new Date(f.updated * 1000).toLocaleDateString('zh-TW'), q && n + ' 處'].filter(Boolean).join(' · ');
       if (sub) b.append(el('small', '', sub));
       if (on) b.setAttribute('aria-current', 'true');
       b.onclick = () => { open(keyOf(f)); if (!query()) nav(false); };
       d.setAttribute('aria-label', (mine ? '刪除 ' : '移除 ') + f.path);
       d.onclick = async () => {
-        if (mine) { if (!confirm('刪除「' + f.path + '」？刪了就救不回來。')) return; try { await api('DELETE', '/' + f.id, {}); } catch (e) { if (e.status !== 404) return say(e.message); } cloud = cloud.filter(x => x !== f); }
+        if (mine) { if (f.shared && !confirm('「' + f.path + '」正在分享，刪除後連結會失效。要刪除嗎？')) return; if (f.dirty) await push(f, true); try { await api('DELETE', '/' + f.id, {}); } catch (e) { if (e.status !== 404) return say(e.message); } f.gone = true; cloud = cloud.filter(x => x !== f); say('已移到「最近刪除」，可以救回來'); }
         else if (f.dirty && !confirm('「' + f.path + '」有還沒儲存的修改，要移除嗎？')) return;
         else files = files.filter(x => x !== f);
         render(); save();
       };
-      row.append(b, d); box.append(row);
+      if (mine && !q && cloud.length > 1) row.append(grip(f, row)); row.append(b, d); box.append(row);
     }
     if (!box.children.length) box.append(el('p', '', q ? '沒有符合的檔案' : '還沒有存任何文件'));
   }
@@ -266,7 +292,7 @@ addEventListener('drop', async e => {
 const home = () => { cur = ''; editing = false; nav(false); render(); save(); $('#text').focus(); };
 const drop = on => { $('#drop').hidden = !on; $('#new').setAttribute('aria-expanded', !!on); };
 $('#new').onclick = e => { e.stopPropagation(); drop($('#drop').hidden); }; addEventListener('click', () => drop(false));
-$('#bpaste').onclick = home; $('#logo').onclick = home;
+$('#bpaste').onclick = home; $('#logo').onclick = () => shared ? location.href = '/' : home();
 $('#sfile').onclick = () => $('#bfile').click(); $('#sdir').onclick = () => $('#bdir').click(); $('#sdir').hidden = !('webkitdirectory' in $('#fdir'));
 $('#bblank').onclick = $('#sblank').onclick = () => { let p = '未命名.md'; for (let i = 2; [...files, ...cloud].some(f => f.path === p); i++) p = '未命名 ' + i + '.md'; add([{path: p, text: ''}]); $('#edit').click(); };
 function show() {
@@ -279,59 +305,127 @@ $('#ok').onclick = show; $('#help').onclick = () => add([{...SAMPLE}]);
 $('#text').onpaste = () => { if (!$('#text').value.trim()) setTimeout(() => { if ($('#text').value.trim()) show(); }); };
 
 // ---- 登入、編輯、存檔 ----
-async function api(method, path = '', data) {
-  let r; try { r = await fetch('/api/docs' + path, {method, headers: data ? {'Content-Type': 'application/json'} : {}, body: data && JSON.stringify(data)}); } catch { throw Error('連不上伺服器，內容還在這個分頁'); }
+async function api(method, path = '', data, root = '/api/docs') {
+  let r; try { r = await fetch(root + path, {method, headers: data ? {'Content-Type': 'application/json'} : {}, body: data && JSON.stringify(data)}); } catch { throw Error('連不上伺服器，內容還在這個分頁'); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { if (r.status === 401) { me = null; $('#login').hidden = false; } throw Object.assign(Error(j.error || '伺服器忙碌中，請再試一次'), {status: r.status, conflict: j.conflict, rev: j.rev}); }
+  if (!r.ok) { if (r.status === 401) { me = null; $('#login').hidden = false; } throw Object.assign(Error(j.error || '伺服器忙碌中，請再試一次'), {status: r.status, conflict: j.conflict}); }
   return j;
 }
 function login() {
   if (!save() && !confirm('內容太大，登入回來後要重新打開檔案。要繼續嗎？')) { editing = false; return render(); }
   going = true; location.href = 'https://sso.on4g.org/?redirect=' + encodeURIComponent(location.origin + '/');
 }
-let going = false, busy = false, late;
+let going = false, late;
 $('#login').onclick = login;
 $('#edit').onclick = () => { editing = true; raw = false; if (!me) return login(); render(); save(); main.scrollTop = 0; if (!now().text) art.focus(); };
 const setMode = m => { if (mode === m) return; Visual.stop(); mode = m; render(); main.scrollTop = 0; save(); };
 $('#mv').onclick = () => setMode('visual'); $('#ms').onclick = () => setMode('source');
-$('#done').onclick = () => { editing = false; render(); main.scrollTop = 0; save(); };
+$('#done').onclick = () => { Visual.flush(); const f = now(); editing = false; render(); main.scrollTop = 0; save(); if (f.dirty || f.id && !f.saved) push(f, true); };
 $('#view').onclick = () => { $('#view').setAttribute('aria-pressed', document.body.classList.toggle('prev')); };
 const mark = () => {
-  const f = now(), b = $('#save'); b.disabled = busy || !!f.id && !f.dirty; b.textContent = busy ? '儲存中' : f.id && !f.dirty ? '已儲存' : '儲存';
+  const f = now(), b = $('#save'); const kept = !!f.id && !f.dirty && f.saved; b.disabled = busy === 2 || kept; b.textContent = busy === 2 ? '儲存中' : kept ? '已儲存' : '儲存'; stat();
   $('#mv').setAttribute('aria-pressed', mode === 'visual'); $('#ms').setAttribute('aria-pressed', mode === 'source');
 };
-const soon = (f, fn) => { f.dirty = true; mark(); clearTimeout(late); late = setTimeout(() => { if (now() === f) fn?.(); list(); save(); }, 250); };
+const soon = (f, fn) => { f.dirty = true; mark(); auto(f); clearTimeout(late); late = setTimeout(() => { if (now() === f) fn?.(); list(); save(); }, 250); };
 ed.oninput = () => { const f = now(); f.text = ed.value; soon(f, () => { if (editing && mode === 'source') body(); }); };
 $('#name').oninput = () => { const f = now(); f.path = $('#name').value; soon(f); };
 ed.onkeydown = e => { if (e.key === 'Tab' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ed.setRangeText('  ', ed.selectionStart, ed.selectionEnd, 'end'); ed.oninput(); } };
-async function store() {
-  Visual.flush(); const f = now(); if (!f || !editing || busy) return;
-  if (!me) return login();
-  if (f.id && !f.dirty) return;
-  busy = true; mark(); const sent = {name: f.path, text: f.text};
-  const was = f.path;
-  try {
-    let r;
-    try { r = f.id ? await api('PUT', '/' + f.id, {...sent, rev: f.rev}) : await api('POST', '', sent); }
-    catch (e) {
-      if (e.conflict && confirm('這份文件在別的地方改過了。要用現在這份蓋掉嗎？')) r = await api('PUT', '/' + f.id, {...sent, rev: e.rev});
-      else if (e.status === 404 && f.id && confirm('這份文件已經被刪除。要存成新的一份嗎？')) r = await api('POST', '', sent);
-      else throw e;
-    }
-    const on = cur === keyOf(f), same = f.text === sent.text && f.path === was;
-    files = files.filter(x => x !== f); cloud = [f, ...cloud.filter(x => x !== f)];
-    Object.assign(f, {id: r.id, rev: r.rev, updated: r.updated, dirty: !same}); if (same) f.path = r.name;
-    if (on) cur = keyOf(f);
-    say('已儲存到我的文件');
-  } catch (e) { say(e.status === 401 ? '登入過期了，按「登入」後再存，內容會留著' : e.message); }
-  busy = false; if (now() && editing) { if (!now().dirty) $('#name').value = now().path; mark(); } list(); save();
+// 存檔一次只跑一個，排隊來：commit＝記成一個版本，否則只是自動存草稿
+let busy = 0, queue = Promise.resolve(), autoT, since = 0, trouble = '';
+const push = (f, commit, label) => queue = queue.then(() => send(f, commit, label)).catch(e => { console.error(e); return false; });
+const store = () => { const f = now(); if (!f || !editing) return; Visual.flush(); if (!me) return login(); f.hold = false; return push(f, true); };
+function auto(f) { // 停筆 3 秒就存；一直打也最多 20 秒存一次
+  since ||= Date.now(); clearTimeout(autoT);
+  autoT = setTimeout(() => { if (Visual.busy) return auto(f); since = 0; if (f.dirty && !f.hold && me) push(f, false); }, Math.max(0, Math.min(3000, since + 20000 - Date.now())));
 }
+function stat() {
+  const f = now(); $('#stat').textContent = !f || !editing || !me ? '' : trouble || (busy === 1 ? '自動儲存中' : f.hold ? '等你決定' : f.id && !f.dirty && !f.saved ? '草稿已存' : '');
+}
+async function send(f, commit, label) {
+  const here = () => now() === f, flush = () => { if (here() && !Visual.busy) Visual.flush(); };
+  flush(); if (!me || f.gone) return false;
+  if (f.id && !f.dirty && (f.saved || !commit)) return true;
+  busy = commit ? 2 : 1; if (here() && editing) mark();
+  try {
+    for (let n = 0; n < 8; n++) {
+      const sent = {name: f.path, text: f.text, commit: !!commit}; if (label) sent.label = label;
+      let r;
+      try { r = f.id ? await api('PUT', '/' + f.id, {...sent, rev: f.rev}) : await api('POST', '', sent); }
+      catch (e) {
+        if (e.conflict) { if (await combine(f)) continue; f.hold = true; return false; }
+        if (e.status !== 404 || !f.id) throw e;
+        const on = here(); cloud = cloud.filter(x => x !== f); files.push(f); // 在別的地方刪掉了：留在這個分頁，問要不要另存
+        for (const k of ['id', 'rev', 'saved', 'shared', 'base', 'baseName']) delete f[k];
+        f.key = crypto.randomUUID(); f.dirty = true; if (on) cur = f.key;
+        if (confirm('「' + f.path + '」已經在別的地方刪除。要存成新的一份嗎？')) continue;
+        f.hold = true; return false;
+      }
+      flush(); const on = here(), same = f.text === sent.text && f.path === sent.name;
+      files = files.filter(x => x !== f); if (!cloud.includes(f)) cloud.unshift(f);
+      Object.assign(f, {id: r.id, rev: r.rev, updated: r.updated, saved: r.saved && same, shared: r.shared, base: sent.text, baseName: r.name, dirty: !same}); if (same) f.path = r.name;
+      if (on) cur = keyOf(f); trouble = '';
+      if (r.warn) say(r.warn); else if (commit) say(label || '已儲存');
+      return same || !commit;
+    }
+    throw Error('另一邊一直在改，等一下會再試');
+  } catch (e) {
+    trouble = e.status === 401 ? '登入過期' : '還沒存到';
+    if (e.status === 401) say('登入過期了，按「登入」後再存，內容會留著'); else if (commit || e.status) say(e.message);
+    if (e.status !== 401 && f.dirty) setTimeout(() => f.dirty && !f.hold && push(f, false), 15000); // 斷線時內容還在，過一下再試
+    return false;
+  } finally {
+    busy = 0; if (here() && editing) { if (!f.dirty && $('#name').value !== f.path) $('#name').value = f.path; mark(); } stat(); $('#log').hidden = !now()?.id || !!shared; list(); save();
+  }
+}
+// 別的地方也改過：伺服器用 git 三方合併；同一段都改了才問
+async function combine(f) {
+  let prefer;
+  for (let n = 0; n < 8; n++) {
+    const mine = f.text, m = await api('POST', '/' + f.id + '/merge', {base: f.base ?? '', text: mine, prefer});
+    if (m.conflicts) { prefer = await clash(m.parts); if (!prefer) return false; continue; }
+    if (now() === f && !Visual.busy) Visual.flush();
+    if (f.text !== mine || Visual.busy) { await new Promise(r => setTimeout(r, 300)); continue; } // 合併時又打了字，用新的再合一次
+    if (f.path === f.baseName) f.path = m.name;
+    swap(f, m.text); Object.assign(f, {rev: m.rev, base: m.theirs, baseName: m.name, dirty: true});
+    say('別的地方也改過，已經合在一起'); return true;
+  }
+  return false;
+}
+const clash = parts => new Promise(done => {
+  const box = $('#cparts'); box.replaceChildren();
+  for (const p of parts || []) for (const [k, t] of [['這裡', p.mine], ['另一邊', p.theirs]]) { const d = el('div', 'part'); d.append(el('b', '', k), el('p', '', t.trim() || '（刪掉了）')); box.append(d); }
+  const c = $('#clash'); let pick = ''; c.onclick = e => { const b = e.target.closest('[data-p]'); if (b) { pick = b.dataset.p; c.close(); } };
+  c.onclose = () => done(pick); c.showModal(); c.scrollTop = 0;
+});
+// 換掉內容，游標和捲動位置盡量留在原地
+function swap(f, text) {
+  if (now() !== f) { f.text = text; return; }
+  const top = main.scrollTop, r = vis && Visual.range(), b = r && [...art.children].find(x => x.contains(r.startContainer)), focus = document.activeElement;
+  let i, was, off; if (b) { i = [...art.children].indexOf(b); was = b.textContent; const x = document.createRange(); x.setStart(b, 0); x.setEnd(r.startContainer, r.startOffset); off = x.toString().length; }
+  let a = ed.selectionStart; const old = ed.value; if (old.slice(0, a) !== text.slice(0, a)) a += text.length - old.length;
+  Visual.stop(); vis = null; f.text = text; render(); main.scrollTop = top;
+  if (mode === 'source' && editing) { if (focus === ed) ed.setSelectionRange(Math.max(0, a), Math.max(0, a)); return; }
+  if (!b || !vis) return;
+  const kids = [...art.children], t = kids.filter(x => x.textContent === was).sort((x, y) => Math.abs(kids.indexOf(x) - i) - Math.abs(kids.indexOf(y) - i))[0] || kids[Math.min(i, kids.length - 1)]; if (!t) return;
+  const w = document.createTreeWalker(t, NodeFilter.SHOW_TEXT); art.focus({preventScroll: true}); Visual.caret(t, 0);
+  while (w.nextNode()) { const n = w.currentNode; if (n.parentElement.closest('.math')) { off -= n.length; continue; } if (off <= n.length) { Visual.caret(n, Math.max(0, off)); return; } off -= n.length; Visual.caret(n, n.length); }
+}
+async function fresh(f) { // 拿最新的；這段時間開始打字就算了，存檔時會合併
+  const d = await api('GET', '/' + f.id); if (f.dirty) return;
+  const changed = f.text != null && f.text !== d.text; Object.assign(f, {rev: d.rev, updated: d.updated, saved: d.saved, shared: d.shared, base: d.text, baseName: d.name, path: d.name});
+  if (changed) swap(f, d.text); else f.text = d.text;
+}
+document.addEventListener('visibilitychange', () => {
+  const f = now(); if (!me || !f || shared) return;
+  if (document.hidden) { Visual.flush(); if (f.dirty && !f.hold && editing) push(f, false); } else if (f.id && !f.dirty) fresh(f).then(() => { list(); if (editing) mark(); }, () => {});
+});
+addEventListener('online', () => { const f = now(); if (f?.dirty && !f.hold && editing) push(f, false); });
 $('#save').onclick = store;
 addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && editing) { e.preventDefault(); store(); } });
 addEventListener('beforeunload', e => { if (!going && [...files, ...cloud].some(f => f.dirty)) e.preventDefault(); });
 addEventListener('pageshow', () => { going = false; });
 $('#menu').onclick = () => nav(!document.body.classList.contains('nav')); $('#shade').onclick = () => nav(false);
-addEventListener('keydown', e => { if (e.key === 'Escape') { nav(false); drop(false); } });
+addEventListener('keydown', e => { if (e.key === 'Escape') { nav(false); drop(false); more(false); } });
 $('#clear').onclick = () => { if (files.some(f => f.dirty) && !confirm('有還沒儲存的修改，要全部移除嗎？')) return; files = []; for (const u of pics.values()) URL.revokeObjectURL(u); pics.clear(); render(); save(); };
 $('#src').onclick = () => { raw = !raw; render(); main.scrollTop = 0; };
 
@@ -387,11 +481,134 @@ $('#bok').onclick = () => {
 };
 $('#box').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && (e.target.matches('#b1,#b2') || e.target.id === 'bm' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); $('#bok').click(); } });
 
+// ---- 版本紀錄 ----
+for (const b of document.querySelectorAll('dialog .x')) b.onclick = () => b.closest('dialog').close();
+for (const d of document.querySelectorAll('dialog:not(#clash):not(#box)')) d.addEventListener('mousedown', e => { if (e.target === d) d.close(); });
+const when = t => { const d = new Date(t * 1000), n = new Date(), day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()), k = Math.round((day(n) - day(d)) / 864e5), hm = d.toLocaleTimeString('zh-TW', {hour: '2-digit', minute: '2-digit', hour12: false}); return (k === 0 ? '今天' : k === 1 ? '昨天' : d.toLocaleDateString('zh-TW', {year: d.getFullYear() === n.getFullYear() ? undefined : 'numeric', month: 'long', day: 'numeric'})) + ' ' + hm; };
+let H = null; // {f, all, v, d, full}
+$('#log').onclick = async () => {
+  const f = now(); more(false); Visual.flush(); if (f.dirty && !f.hold) await push(f, false);
+  try { H = {f, all: await api('GET', '/' + f.id + '/versions')}; } catch (e) { return say(e.message); }
+  $('#hist').classList.remove('show'); hlist(); $('#hist').showModal();
+  if (H.all.length && innerWidth > 760) pick(H.all[0]); else $('#hview').classList.add('none');
+};
+function hlist() {
+  const box = $('#hlist'); box.replaceChildren();
+  if (H.f.dirty || !H.f.saved) box.append(el('p', '', '目前的草稿還沒記成版本。按「儲存」，或停筆 10 分鐘就會記下來。'));
+  H.all.forEach((v, i) => { const b = el('button', v === H.v ? 'on' : '', v.label || when(v.at)), s = [v.label && when(v.at), i === 0 && '最新', i === H.all.length - 1 && '第一版'].filter(Boolean).join('，'); if (v.label) b.classList.add('named'); if (s) b.append(el('small', '', s)); b.onclick = () => pick(v); box.append(b); });
+  if (!H.all.length) box.append(el('p', '', '還沒有任何版本'));
+}
+async function pick(v) {
+  const h = H; h.v = v; hlist(); $('#hist').classList.add('show'); $('#hview').classList.remove('none');
+  $('#hname').value = v.label; $('#hback2').hidden = v === h.all[0] && h.f.saved && !h.f.dirty; $('#hdoc').replaceChildren(el('p', 'wait', '讀取中'));
+  try { const d = await api('GET', '/' + h.f.id + '/versions/' + v.seq); if (H === h && h.v === v) { h.d = d; h.full = false; hdraw(); } } catch (e) { say(e.message); }
+}
+function hdraw() {
+  $('#hdiff').setAttribute('aria-pressed', !H.full); $('#hfull').setAttribute('aria-pressed', !!H.full);
+  const box = $('#hdoc'); box.replaceChildren(); box.scrollTop = 0;
+  if (H.full) { box.append(piece(H.d.text)); return; }
+  const first = H.v === H.all.at(-1), parts = first ? [{t: '+', a: [H.d.text]}] : compare(blocks(H.d.before), blocks(H.d.text));
+  if (first) box.append(el('p', 'wait', '這是第一版，整份都是新的。'), piece(H.d.text));
+  else if (!parts.some(p => p.t !== '=')) box.append(el('p', 'wait', H.all[H.all.indexOf(H.v) + 1].name !== H.v.name ? '只改了檔名，現在叫「' + H.v.name + '」。' : '內容和前一版一樣。'));
+  else parts.forEach((p, i) => {
+    if (p.t === '=') { const n = p.a.length, show = i ? 1 : 0, tail = i < parts.length - 1 ? 1 : 0; if (n <= show + tail + 1) { box.append(piece(p.a.join('\n\n'))); return; }
+      if (show) box.append(piece(p.a[0])); const b = el('button', 'fold', `中間 ${n - show - tail} 段沒有改`); b.onclick = () => b.replaceWith(piece(p.a.slice(show, n - tail).join('\n\n'))); box.append(b); if (tail) box.append(piece(p.a.at(-1))); return; }
+    const d = el('div', p.t === '-' ? 'gone' : 'new'); d.setAttribute('aria-label', p.t === '-' ? '刪掉的' : '新增的'); d.append(piece(p.a.join('\n\n'))); box.append(d);
+    const q = d.previousElementSibling; if (p.t === '+' && q?.className === 'gone' && parts[i - 1].a.length === 1 && p.a.length === 1) spot(q, d);
+  });
+}
+const blocks = t => { const m = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/.exec(t), a = m ? ['```yaml\n' + m[0].trim() + '\n```'] : []; for (const k of marked.lexer(m ? t.slice(m[0].length) : t)) if (k.type === 'list') for (const i of k.items) a.push(i.raw.replace(/\n+$/, '')); else if (k.raw.trim()) a.push(k.raw.replace(/\n+$/, '')); return a; };
+function compare(a, b) { // 逐段比對 → [{t: '=' | '-' | '+', a: [段落…]}]
+  const out = [], put = (t, x) => { if (out.at(-1)?.t === t) out.at(-1).a.push(x); else out.push({t, a: [x]}); };
+  let s = 0, e = 0; while (s < a.length && s < b.length && a[s] === b[s]) put('=', a[s++]);
+  while (e < a.length - s && e < b.length - s && a.at(-1 - e) === b.at(-1 - e)) e++;
+  const x = a.slice(s, a.length - e), y = b.slice(s, b.length - e), w = y.length + 1; let i = 0, j = 0;
+  if (x.length * y.length < 4e6) {
+    const L = new Uint16Array((x.length + 1) * w); for (let p = x.length - 1; p >= 0; p--) for (let q = y.length - 1; q >= 0; q--) L[p * w + q] = x[p] === y[q] ? L[(p + 1) * w + q + 1] + 1 : Math.max(L[(p + 1) * w + q], L[p * w + q + 1]);
+    while (i < x.length && j < y.length) if (x[i] === y[j]) { put('=', x[i++]); j++; } else if (L[(i + 1) * w + j] >= L[i * w + j + 1]) put('-', x[i++]); else put('+', y[j++]);
+  }
+  while (i < x.length) put('-', x[i++]); while (j < y.length) put('+', y[j++]);
+  for (let k = a.length - e; k < a.length; k++) put('=', a[k]);
+  return out;
+}
+function spot(p, q) { // 改了一段：把真正不同的字標出來
+  const a = p.textContent, b = q.textContent; let s = 0, e = 0; while (s < a.length && a[s] === b[s]) s++; while (e < Math.min(a.length, b.length) - s && a.at(-1 - e) === b.at(-1 - e)) e++;
+  if (s + e < Math.max(a.length, b.length) * .25) return;
+  for (const [box, end] of [[p, a.length - e], [q, b.length - e]]) {
+    const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT), l = []; let at = 0;
+    while (w.nextNode()) { const n = w.currentNode, x = Math.max(s, at), y = Math.min(end, at + n.length); if (x < y && !n.parentElement.closest('.math')) l.push([n, x - at, y - at]); at += n.length; }
+    for (const [n, x, y] of l) { const r = document.createRange(); r.setStart(n, x); r.setEnd(n, y); r.surroundContents(el('span', 'spot')); }
+  }
+}
+function piece(md) { // 排版一小段，給版本紀錄用
+  const d = el('div', 'piece'), m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(\r?\n|$)/.exec(md); d.append(clean(marked.parse(m ? md.slice(m[0].length) : md)));
+  for (const x of d.querySelectorAll('.math')) drawMath(x); for (const x of d.querySelectorAll('input')) x.disabled = true; for (const x of d.querySelectorAll('a')) { x.target = '_blank'; x.rel = 'noopener noreferrer'; }
+  for (const x of d.querySelectorAll('img')) if (!/^https?:/i.test(x.getAttribute('src'))) x.replaceWith(el('span', 'noimg', '圖片：' + (x.alt || x.getAttribute('src'))));
+  return d;
+}
+$('#hdiff').onclick = () => { H.full = false; hdraw(); }; $('#hfull').onclick = () => { H.full = true; hdraw(); };
+$('#hback').onclick = () => $('#hist').classList.remove('show');
+$('#hname').onchange = async () => { const v = H.v, label = $('#hname').value.trim(); if (label === v.label) return; try { await api('PUT', '/' + H.f.id + '/versions/' + v.seq, {label}); v.label = label; hlist(); say(label ? '已取名' : '已移除名稱'); } catch (e) { say(e.message); } };
+$('#hname').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) e.target.blur(); };
+$('#hback2').onclick = async () => {
+  const {f, v, d} = H; $('#hback2').disabled = true;
+  if (await push(f, true)) { swap(f, d.text); f.path = d.name; f.dirty = true; if (await push(f, true, '還原到 ' + (v.label || when(v.at)))) $('#hist').close(); render(); } // 先把現在的記成一版，還原錯了也找得回來
+  else say('現在的內容還沒存好，先不還原'); $('#hback2').disabled = false;
+};
+
+// ---- 分享 ----
+let S = null, days = 30;
+const until = t => t ? new Date(t * 1000).toLocaleDateString('zh-TW', {year: 'numeric', month: 'long', day: 'numeric'}) + ' 到期' : '不會到期';
+$('#share').onclick = async () => {
+  const f = now(); Visual.flush(); S = {f, token: null}; days = 30;
+  if (f.id) try { Object.assign(S, await api('GET', '/' + f.id + '/share')); } catch (e) { return say(e.message); }
+  if (S.token) days = !S.until ? 0 : null;
+  sdraw(); $('#sharebox').showModal(); (S.token ? $('#scopy') : $('#son')).focus();
+};
+function sdraw() {
+  const on = !!S.token, f = S.f;
+  $('#sinfo').textContent = on ? '拿到連結的人不用登入就能看，但不能改。' + until(S.until) + '。' : '現在只有你看得到。建立連結後，拿到連結的人不用登入就能看，但不能改。';
+  $('#surl').hidden = !on; $('#slink').value = on ? location.origin + '/s/' + S.token : ''; $('#sdl').textContent = on ? '改期限（從今天重新算）' : '連結可以用多久';
+  $('#snote').textContent = on ? f.dirty || !f.saved ? '你有還沒儲存的修改，按「儲存」後對方才看得到。' : '對方看到的是你最後儲存的版本，看不到版本紀錄。' : f.id ? '會先儲存現在的內容。' : '會先存到你的「我的文件」。';
+  $('#son').hidden = on; $('#soff').hidden = !on;
+  for (const b of $('#sdays').children) b.setAttribute('aria-pressed', days === +b.dataset.d);
+}
+async function shareSet(on) {
+  const {f} = S; if (on && !S.token) { f.hold = false; if (!await push(f, true)) return say('還沒存好，沒有建立連結'); }
+  try { Object.assign(S, await api('PUT', '/' + f.id + '/share', {on, days: days || null})); f.shared = !!S.token; if (!on) days = 30; sdraw(); list(); return true; } catch (e) { say(e.message); }
+}
+$('#son').onclick = async () => { $('#son').disabled = true; await shareSet(true); $('#son').disabled = false; };
+$('#soff').onclick = async () => { if (await shareSet(false)) say('已收回，原本的連結打不開了'); };
+$('#sdays').onclick = async e => { const b = e.target.closest('[data-d]'); if (!b) return; days = +b.dataset.d; if (S.token) { if (await shareSet(true)) say('期限已更新'); } else sdraw(); };
+$('#scopy').onclick = () => copy($('#slink').value); $('#slink').onfocus = e => e.target.select();
+
+// ---- 最近刪除 ----
+$('#btrash').onclick = async () => { nav(false); if (await tdraw()) $('#trash').showModal(); };
+async function tdraw() {
+  let all; try { all = await api('GET', '', undefined, '/api/trash'); } catch (e) { say(e.message); return false; }
+  const box = $('#tlist'); box.replaceChildren(el('p', '', all.length ? '救回來會回到「我的文件」。永久刪除會連所有版本一起清掉，救不回來。' : '這裡是空的。刪掉的文件會先放在這裡。'));
+  for (const d of all) {
+    const row = el('div', 'trow'), a = el('button', '', '救回來'), b = el('button', 'bad', '永久刪除'); row.append(el('span', '', d.name), a, b); box.append(row);
+    a.onclick = async () => { try { const r = await api('POST', '/' + d.id, {}, '/api/trash'); cloud.unshift({path: r.name, ...r}); list(); say('已救回「' + r.name + '」'); tdraw(); } catch (e) { say(e.message); } };
+    b.onclick = async () => { if (b.textContent === '永久刪除') { b.textContent = '確定刪除'; setTimeout(() => { b.textContent = '永久刪除'; }, 4000); return; } try { await api('DELETE', '/' + d.id, {}, '/api/trash'); say('已永久刪除'); tdraw(); } catch (e) { say(e.message); } };
+  }
+  return true;
+}
+const more = on => { $('#extra').classList.toggle('on', on); $('#more').setAttribute('aria-expanded', !!on); };
+$('#more').onclick = e => { e.stopPropagation(); more(!$('#extra').classList.contains('on')); }; addEventListener('click', e => { if (!e.target.closest('#small,#big')) more(false); });
+
 $('#copy').onclick = () => (Visual.flush(), copy(now().text));
-const size = d => { fs = Math.min(26, Math.max(13, fs + d)); document.documentElement.style.setProperty('--fs', fs + 'px'); try { localStorage.setItem(KEY + '-fs', fs); } catch {} };
+const size = (d, set) => { fs = Math.min(26, Math.max(13, (set || fs) + d)); document.documentElement.style.setProperty('--fs', fs + 'px'); try { localStorage.setItem(KEY + '-fs', fs); } catch {} };
 $('#small').onclick = () => size(-1); $('#big').onclick = () => size(1);
 
 async function start() {
+  const k = /^\/s\/([\w-]{24})$/.exec(location.pathname);
+  if (k) { // 別人分享的文件：只看，不碰這個分頁原本的東西
+    shared = k[1]; document.body.classList.add('shared'); try { size(0, +localStorage.getItem(KEY + '-fs') || 17); } catch {}
+    try { const d = await api('GET', '/' + shared, undefined, '/api/share'); files = [{key: 'share', path: d.name, text: d.text}]; cur = 'share'; render(); $('#path').append(el('small', '', when(d.updated) + ' 更新')); }
+    catch (e) { render(); $('#start').replaceChildren(el('h2', '', e.status === 404 ? '這個連結打不開了' : '現在打不開'), el('p', '', e.status === 404 ? '可能已經收回或過期，請向分享的人要新的連結。' : e.message)); }
+    return;
+  }
   let s; try { s = JSON.parse(sessionStorage.getItem(KEY)); } catch {}
   try { fs = Math.min(26, Math.max(13, +localStorage.getItem(KEY + '-fs') || 17)); } catch {}
   document.documentElement.style.setProperty('--fs', fs + 'px');
@@ -417,7 +634,8 @@ async function start() {
 }
 const I = {menu: 'M4 6h16M4 12h16M4 18h16', plus: 'M12 5v14M5 12h14', src: 'M8 7l-5 5 5 5M16 7l5 5-5 5', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3', redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3',
   link: 'M10 14a4 4 0 006 0l3-3a4 4 0 00-6-6l-1 1M14 10a4 4 0 00-6 0l-3 3a4 4 0 006 6l1-1', ul: 'M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01', ol: 'M10 6h11M10 12h11M10 18h11M4 4v4M3 8h2M3 14c0-2 3-2 3 0 0 1-3 2-3 4h3', task: 'M12 7h9M12 17h9M3 7l2 2 4-4M3 17l2 2 4-4',
-  quote: 'M9 6H4v6h5V6zm0 6c0 3-1 5-4 6M20 6h-5v6h5V6zm0 6c0 3-1 5-4 6', pre: 'M4 4h16v16H4zM9 10l-2 2 2 2M15 10l2 2-2 2', table: 'M3 5h18v14H3zM3 10h18M3 15h18M10 5v14', image: 'M3 5h18v14H3zM3 16l5-5 5 5 3-3 5 5M15 9h.01', hr: 'M3 12h18', math: 'M18 5H6l7 7-7 7h12', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6'};
-for (const b of document.querySelectorAll('[data-i]')) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', I[b.dataset.i]); s.append(p); b.prepend(s); }
+  quote: 'M9 6H4v6h5V6zm0 6c0 3-1 5-4 6M20 6h-5v6h5V6zm0 6c0 3-1 5-4 6', pre: 'M4 4h16v16H4zM9 10l-2 2 2 2M15 10l2 2-2 2', table: 'M3 5h18v14H3zM3 10h18M3 15h18M10 5v14', image: 'M3 5h18v14H3zM3 16l5-5 5 5 3-3 5 5M15 9h.01', hr: 'M3 12h18', math: 'M18 5H6l7 7-7 7h12', share: 'M12 15V3M8 7l4-4 4 4M5 12v8h14v-8', log: 'M12 7v5l4 2M3 12a9 9 0 109-9 9 9 0 00-8 5M3 4v5h5', more: 'M5 12h.01M12 12h.01M19 12h.01', grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6'};
+function icon(k) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', I[k]); s.append(p); return s; }
+for (const b of document.querySelectorAll('[data-i]')) b.prepend(icon(b.dataset.i));
 start();
 }

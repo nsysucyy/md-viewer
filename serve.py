@@ -3,17 +3,19 @@
 
 環境變數：MD_BIND、MD_PORT、MD_DB、MD_ORIGIN（寫入時比對 Origin）、SSO_ME_URL
 """
-import hashlib, json, os, re, secrets, sqlite3, threading, time, urllib.request
+import hashlib, json, os, re, threading, time, urllib.error, urllib.request
 from http.cookies import SimpleCookie, CookieError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from store import Err, Store
 
 E = os.environ.get
 ORIGIN = E("MD_ORIGIN", "https://md.on4g.org")
 SSO_ME = E("SSO_ME_URL", "http://192.168.8.1:8088/api/internal/sso-me")
 DB = E("MD_DB", "/var/lib/on4g-md/md.sqlite")
 PUBLIC = Path(__file__).resolve().parent / "public"
-MAX_TEXT, MAX_BODY, MAX_DOCS = 2_000_000, 13_000_000, 500  # JSON 跳脫後最多約 6 倍
+MAX_TEXT, MAX_BODY = 2_000_000, 26_000_000  # JSON 跳脫後最多約 6 倍；合併時一次送兩份
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".txt": "text/plain", ".woff2": "font/woff2"}
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; "
        "font-src 'self' https://fonts.gstatic.com; img-src 'self' https: data: blob:; connect-src 'self'; "
@@ -31,19 +33,7 @@ def load_static():
 STATIC = load_static()
 
 
-def db():
-    c = sqlite3.connect(DB, timeout=10)
-    c.row_factory = sqlite3.Row
-    return c
-
-
-def init():
-    with db() as c:
-        c.execute("PRAGMA journal_mode=WAL")
-        c.execute("""CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL,
-                     text TEXT NOT NULL, rev INTEGER NOT NULL, updated INTEGER NOT NULL)""")
-        c.execute("CREATE INDEX IF NOT EXISTS docs_owner ON docs(owner, updated)")
-    c.close()
+store = Store(DB)
 
 
 _cache, _lock = {}, threading.Lock()
@@ -76,11 +66,6 @@ def whoami(token):
     return user
 
 
-class Err(Exception):
-    def __init__(self, code, msg):
-        self.code, self.msg = code, msg
-
-
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version, sys_version = "on4g-md", ""
@@ -89,11 +74,13 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass  # 不記錄誰看了什麼
 
-    def reply(self, code, body, ctype, cache="no-store"):
+    def reply(self, code, body, ctype, cache="no-store", hide=False):
         self.send_response(code)
         for k, v in (("Content-Type", ctype if ctype.startswith("font/") else ctype + "; charset=utf-8"), ("Content-Length", str(len(body))), ("Cache-Control", cache),
                      ("Content-Security-Policy", CSP), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer")):
             self.send_header(k, v)
+        if hide:
+            self.send_header("X-Robots-Tag", "noindex, nofollow")
         if code >= 400:
             self.close_connection = True  # 可能還有沒讀完的 body
             self.send_header("Connection", "close")
@@ -142,6 +129,8 @@ class H(BaseHTTPRequestHandler):
                     raise Err(405, "不支援")
                 if path == "/healthz":
                     return self.reply(200, b"ok", "text/plain")
+                if re.fullmatch(r"/s/[\w-]{24}", path):  # 分享頁：同一個前端，內容由 /api/share 拿
+                    return self.reply(200, STATIC["/index.html"], "text/html", "no-cache", hide=True)
                 b = STATIC.get(path)
                 if b is None:
                     return self.reply(404, "找不到這一頁".encode(), "text/plain")
@@ -150,17 +139,19 @@ class H(BaseHTTPRequestHandler):
                                   "public, max-age=31536000, immutable" if versioned else "no-cache")
             self.api(path)
         except Err as e:
-            self.js({"error": e.msg}, e.code)
-        except OSError as e:
-            if isinstance(e, (ConnectionError, TimeoutError)) and not isinstance(e, ConnectionRefusedError):
-                self.close_connection = True
-                return
-            print("SSO 連線失敗:", e, flush=True)
-            self.js({"error": "登入服務暫時連不上"}, 503)
+            self.js({"error": e.msg} | e.extra, e.code)
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            self.close_connection = True
+        except Exception as e:
+            print("錯誤:", type(e).__name__, e, flush=True)
+            self.js({"error": "伺服器出了點問題，內容還在這個分頁，請再試一次"}, 500)
 
     do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = handle_all
 
     def api(self, path):
+        m = re.fullmatch(r"/api/share/([\w-]{24})", path)
+        if m and self.command == "GET":
+            return self.js(store.shared(m[1]))
         try:
             c = SimpleCookie(self.headers.get("Cookie", "")).get("on4g_sso")
         except CookieError:
@@ -174,55 +165,70 @@ class H(BaseHTTPRequestHandler):
             return self.js({"user": user})
         if not user:
             raise Err(401, "請先登入")
-        m = re.fullmatch(r"/api/docs(?:/([\w-]{16}))?", path)
+        cmd = self.command
+        j = self.body() if cmd in ("POST", "PUT", "DELETE") else None
+        if path == "/api/order" and cmd == "PUT":
+            ids = j.get("ids")
+            if not isinstance(ids, list) or len(ids) > 2000 or not all(isinstance(i, str) for i in ids):
+                raise Err(400, "格式不對")
+            store.order(user, ids)
+            return self.js({"ok": True})
+        m = re.fullmatch(r"/api/(docs|trash)(?:/([\w-]{16})(?:/(versions|merge|share)(?:/(\d{1,12}))?)?)?", path)
         if not m:
             raise Err(404, "找不到")
-        did, cmd = m[1], self.command
-        j = self.body() if cmd in ("POST", "PUT", "DELETE") else None
-        c = db()
-        try:
-            with c:
-                self.docs(c, user, did, cmd, j)
-        finally:
-            c.close()
+        did, sub, seq = m[2], m[3], int(m[4] or 0)
+        match (m[1], bool(did), sub, bool(seq), cmd):
+            case ("docs", False, None, False, "GET"): self.js(store.list(user))
+            case ("docs", False, None, False, "POST"): self.js(store.save(user, None, *self.doc(j), None, j.get("commit") is True), 201)
+            case ("docs", True, None, False, "GET"): self.js(store.info(store.get(user, did), True))
+            case ("docs", True, None, False, "PUT"): self.js(store.save(user, did, *self.doc(j), j.get("rev"), j.get("commit") is True, self.label(j)))
+            case ("docs", True, None, False, "DELETE"): store.trash(user, did); self.js({"ok": True})
+            case ("docs", True, "versions", False, "GET"): self.js(store.versions(user, did))
+            case ("docs", True, "versions", True, "GET"): self.js(store.version_text(user, did, seq))
+            case ("docs", True, "versions", True, "PUT"): store.rename_version(user, did, seq, self.label(j)); self.js({"ok": True})
+            case ("docs", True, "merge", False, "POST"):
+                base, mine = self.doc({"name": "x", "text": j.get("base")})[1], self.doc({"name": "x", "text": j.get("text")})[1]
+                if j.get("prefer") not in (None, "mine", "theirs", "both"):
+                    raise Err(400, "格式不對")
+                self.js(store.merge(user, did, base, mine, j.get("prefer")))
+            case ("docs", True, "share", False, "GET"): self.js(store.share(user, did))
+            case ("docs", True, "share", False, "PUT"):
+                if type(j.get("on")) is not bool or j.get("days") not in (None, 7, 30):
+                    raise Err(400, "格式不對")
+                self.js(store.share(user, did, j["on"], j.get("days")))
+            case ("trash", False, None, False, "GET"): self.js(store.list(user, True))
+            case ("trash", True, None, False, "POST"): self.js(store.restore(user, did))
+            case ("trash", True, None, False, "DELETE"): store.purge(user, did); self.js({"ok": True})
+            case _: raise Err(405, "不支援")
 
-    def docs(self, c, user, did, cmd, j):
-        now = int(time.time())
-        if not did:
-            if cmd == "GET":
-                return self.js([dict(r) for r in c.execute("SELECT id,name,rev,updated FROM docs WHERE owner=? ORDER BY updated DESC", (user,))])
-            if cmd != "POST":
-                raise Err(405, "不支援")
-            name, text = self.doc(j)
-            did = secrets.token_urlsafe(12)
-            n = c.execute("INSERT INTO docs SELECT ?,?,?,?,1,? WHERE (SELECT COUNT(*) FROM docs WHERE owner=?)<?",
-                          (did, user, name, text, now, user, MAX_DOCS)).rowcount
-            if not n:
-                raise Err(409, f"最多存 {MAX_DOCS} 份，請先刪掉一些")
-            c.commit()
-            return self.js({"id": did, "name": name, "rev": 1, "updated": now}, 201)
-        row = c.execute("SELECT id,name,text,rev,updated FROM docs WHERE id=? AND owner=?", (did, user)).fetchone()
-        if not row:
-            raise Err(404, "這份文件不存在或已刪除")
-        if cmd == "GET":
-            return self.js(dict(row))
-        if cmd == "DELETE":
-            c.execute("DELETE FROM docs WHERE id=? AND owner=?", (did, user))
-            c.commit()
-            return self.js({"ok": True})
-        if cmd != "PUT":
-            raise Err(405, "不支援")
-        name, text = self.doc(j)
-        rev = j.get("rev")
-        if type(rev) is not int or not c.execute("UPDATE docs SET name=?,text=?,rev=rev+1,updated=? WHERE id=? AND owner=? AND rev=?",
-                                                  (name, text, now, did, user, rev)).rowcount:
-            return self.js({"error": "這份文件在別的地方改過了", "conflict": True, "rev": row["rev"]}, 409)
-        c.commit()
-        self.js({"id": did, "name": name, "rev": rev + 1, "updated": now})
+    @staticmethod
+    def label(j):
+        s = j.get("label", "")
+        if not isinstance(s, str):
+            raise Err(400, "格式不對")
+        try:
+            s.encode()
+        except UnicodeEncodeError:
+            raise Err(400, "名稱有無法儲存的字元")
+        return re.sub(r"[\x00-\x1f\x7f]", " ", s).strip()[:60]
+
+
+def background():
+    n = 0
+    while True:
+        time.sleep(60)
+        try:
+            store.sweep()
+            n += 1
+            if n % 1440 == 0:
+                store.tidy()
+        except Exception as e:
+            print("背景工作失敗:", e, flush=True)
 
 
 if __name__ == "__main__":
-    init()
+    store.init()
+    threading.Thread(target=background, daemon=True).start()
     a = (E("MD_BIND", "192.168.8.200"), int(E("MD_PORT", "8007")))
     print("listening on %s:%d" % a, flush=True)
     ThreadingHTTPServer(a, H).serve_forever()
