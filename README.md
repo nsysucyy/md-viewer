@@ -14,6 +14,7 @@
   - 分支（`docs.up*` 欄位）：分支就是「我的文件」裡的一份，記著原文是誰、上次對齊時的內容（`up_text`，三方合併的底）。拉最新＝原文合進分支；合併回去＝自己的直接合、別人的走 `asks`。合併後底改成「送出去的那份」，所以可以反覆拉、反覆合。
     - 從分享連結開的分支只認當初那個連結（`up_token`）：收回或過期就拉不到、也送不回去，重開新連結不會自動接上。分支本身留著。
     - 送給別人時不能拿著自己的鎖去等對方的鎖（兩人互送會卡死，`test_branch` 有測）。
+  - 資料夾（`docs.folder`＋`folders` 表）：名稱裡的斜線只是名字的一部分。換資料夾不改 `rev`、不算新版本，但 git 裡的檔案會跟著搬（`versions.moved=1`，版本紀錄和分享都跳過這種），所以備份 repo 也照資料夾分。刪資料夾只會把文件移出來。
   - `notify.py`＋`on4g-md-notify.timer`：有人對 `MD_NOTIFY_OWNER` 的文件提修改時，5 分鐘內寄一封信（合併多個；同一個建議一小時內再改不重寄）。網站只把文字寫進 `outbox/`，密碼和收件人在 root 那邊讀 `/etc/on4g-health.env`。
   - `backup.py`＋`on4g-md-backup.timer`：每天 04:43 把一個帳號的 repo 推到私人 GitHub repo（帳號和 repo 名寫在 NUC `/etc/on4g-md-backup.env`，金鑰 `/etc/on4g-md-backup.key` 是只能寫那個 repo 的 deploy key）。repo 變公開就不推；歷史對不上時，只有永久刪除後（`rebuilt` 標記）才會蓋掉遠端。還原：clone 下來就是一份份 .md。
   - 分享連結 `/s/<token>` 預設沒有；只給最後一版，不給草稿、歷史、帳號名稱；刪除文件就失效，救回來也不會自動恢復。
@@ -36,6 +37,7 @@ node test/editor.js 任何真實的.md
 node test/cloud.js
 node test/asks.js
 node test/branch.js
+node test/folders.js
 ```
 
 ## 上線步驟

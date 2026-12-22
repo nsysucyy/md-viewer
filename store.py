@@ -6,7 +6,7 @@ versions 表記著每一版的 blob，所以整個 repo 隨時能重建：永久
 import hashlib, json, os, re, secrets, shutil, sqlite3, subprocess, tempfile, threading, time
 from pathlib import Path
 
-MAX_DOCS, IDLE, MAX_ASKS = 500, 600, 50
+MAX_DOCS, IDLE, MAX_ASKS, MAX_FOLDERS = 500, 600, 50, 200
 ENV = {"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": "/nonexistent", "LC_ALL": "C.UTF-8", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
 WHO = "md.on4g.org <noreply@md.on4g.org>"
 
@@ -66,7 +66,7 @@ class Store:
         have = {r["name"] for r in c.execute("PRAGMA table_info(docs)")}
         for col in ("path TEXT", "deleted INTEGER", "share TEXT", "share_until INTEGER", "head TEXT", "pos INTEGER", "share_edit INTEGER",
                     # 分支：up＝原文、up_token＝從哪個分享連結開的（自己的文件是 NULL）、up_text／up_seq＝上次和原文對齊時的內容與版本（三方合併的底）
-                    "up TEXT", "up_token TEXT", "up_name TEXT", "up_seq INTEGER", "up_text TEXT"):  # head＝最後一版的 blob
+                    "up TEXT", "up_token TEXT", "up_name TEXT", "up_seq INTEGER", "up_text TEXT", "folder TEXT NOT NULL DEFAULT ''"):  # head＝最後一版的 blob
             if col.split()[0] not in have:
                 c.execute("ALTER TABLE docs ADD COLUMN " + col)
         # 我的文件的順序：pos 小的在上面。舊資料照最近更新排一次，之後只有使用者自己拖才會動
@@ -77,7 +77,10 @@ class Store:
         # blob 空字串＝這一筆是「刪除」
         c.execute("""CREATE TABLE IF NOT EXISTS versions(seq INTEGER PRIMARY KEY AUTOINCREMENT, doc TEXT NOT NULL, owner TEXT NOT NULL,
                      name TEXT NOT NULL, path TEXT NOT NULL, blob TEXT NOT NULL, at INTEGER NOT NULL, label TEXT NOT NULL DEFAULT '')""")
+        if "moved" not in {r["name"] for r in c.execute("PRAGMA table_info(versions)")}:  # moved＝只是換資料夾：git 裡要有，版本紀錄不顯示
+            c.execute("ALTER TABLE versions ADD COLUMN moved INTEGER NOT NULL DEFAULT 0")
         c.execute("CREATE INDEX IF NOT EXISTS versions_doc ON versions(doc, seq)")
+        c.execute("CREATE TABLE IF NOT EXISTS folders(owner TEXT NOT NULL, name TEXT NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY(owner, name))")
         # 別人提的修改建議。每人每份文件同時只有一個 open，再送一次就是更新它。沒採用的內容留著，可以回頭看、改成合併；合併的看版本紀錄，撤回的不留內容
         c.execute("""CREATE TABLE IF NOT EXISTS asks(id INTEGER PRIMARY KEY AUTOINCREMENT, doc TEXT NOT NULL, author TEXT NOT NULL, seq INTEGER NOT NULL,
                      base TEXT NOT NULL, text TEXT NOT NULL, note TEXT NOT NULL, state TEXT NOT NULL, reply TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL)""")
@@ -120,14 +123,21 @@ class Store:
     def read(self, user, blob):
         return git("-C", str(self.repo(user)), "cat-file", "blob", blob).stdout.decode()
 
-    def free_path(self, user, did, name):
-        """repo 裡的檔名：好讀、不重複、不含目錄。"""
-        base = re.sub(r'[\\:*?"<>|]', "_", name.replace("/", "／")).strip(". ") or "未命名"
+    @staticmethod
+    def safe(name):
+        return re.sub(r'[\\:*?"<>|]', "_", name).strip(". ") or "未命名"
+
+    def free_path(self, user, did, name, folder):
+        """repo 裡的路徑：好讀、不重複；目錄就是使用者的資料夾。"""
+        base = self.safe(name.replace("/", "／"))
+        parts = [self.safe(p) for p in folder.split("/")] if folder else []
+        root = "".join((p + "_" if p.lower().endswith((".md", ".git")) else p) + "/" for p in parts)  # 目錄不能和檔案同名
         base, ext = (base[:-3], ".md") if base.lower().endswith(".md") else (base, ".md")
         while len(base.encode()) > 180:
             base = base[:-1]
         used = {r["path"].casefold() for r in self.run("SELECT path FROM docs WHERE owner=? AND id<>? AND path IS NOT NULL AND deleted IS NULL", user, did)}
-        p, i = base + ext, 2
+        base, i = root + base, 2
+        p = base + ext
         while p.casefold() in used:
             p, i = f"{base} ({i}){ext}", i + 1
         return p
@@ -143,7 +153,7 @@ class Store:
             if last and last["blob"] == blob and last["name"] == r["name"] and not label:
                 self.run("UPDATE docs SET head=? WHERE id=?", blob, did)
                 return False
-            path, now = self.free_path(user, did, r["name"]), int(time.time())
+            path, now = self.free_path(user, did, r["name"], r["folder"]), int(time.time())
             ch = [(path, data)]
             if r["path"] and r["path"] != path and last and last["blob"]:
                 ch.insert(0, (r["path"], None))
@@ -203,7 +213,7 @@ class Store:
 
     @staticmethod
     def info(r, text=False):
-        o = {"id": r["id"], "name": r["name"], "rev": r["rev"], "updated": r["updated"], "saved": r["head"] == blob_id(r["text"].encode()),
+        o = {"id": r["id"], "name": r["name"], "folder": r["folder"], "rev": r["rev"], "updated": r["updated"], "saved": r["head"] == blob_id(r["text"].encode()),
              "shared": bool(r["share"]) and (not r["share_until"] or r["share_until"] > time.time())}
         if r["up"]:
             o["of"] = r["up_name"]
@@ -230,13 +240,95 @@ class Store:
             finally:
                 c.close()
 
-    def save(self, user, did, name, text, rev, commit, label=""):
+    # ───── 資料夾 ─────
+    def folders(self, user):
+        return [r["name"] for r in self.run("SELECT name FROM folders WHERE owner=? ORDER BY pos, name", user)]
+
+    def add_folder(self, user, name, exist_ok=True):
+        with self.lock(user):
+            have = self.folders(user)
+            same = next((f for f in have if f.casefold() == name.casefold()), None)
+            if same and not (exist_ok and same == name):
+                raise Err(409, f"已經有「{same}」這個資料夾")
+            if not same:
+                if len(have) >= MAX_FOLDERS:
+                    raise Err(409, f"最多 {MAX_FOLDERS} 個資料夾")
+                self.run("INSERT INTO folders(owner,name,pos) VALUES(?,?,?)", user, name, 1 + max([r["pos"] for r in self.run("SELECT pos FROM folders WHERE owner=?", user)], default=0))
+
+    def rename_folder(self, user, name, to):
+        with self.lock(user):
+            have = self.folders(user)
+            if name not in have:
+                raise Err(404, "這個資料夾已經不在了")
+            if any(f != name and f.casefold() == to.casefold() for f in have):
+                raise Err(409, f"已經有「{to}」這個資料夾")
+            self.run("UPDATE folders SET name=? WHERE owner=? AND name=?", to, user, name)
+            self.relocate(user, name, to)
+
+    def drop_folder(self, user, name):
+        """只拿掉資料夾，裡面的文件移出來。"""
+        with self.lock(user):
+            self.run("DELETE FROM folders WHERE owner=? AND name=?", user, name)
+            self.relocate(user, name, "")
+
+    def move(self, user, did, folder):
+        with self.lock(user):
+            r = self.get(user, did)
+            if folder and folder not in self.folders(user):
+                raise Err(404, "這個資料夾已經不在了")
+            if r["folder"] != folder:
+                self.relocate(user, r["folder"], folder, did)
+
+    def relocate(self, user, old, new, did=None):
+        """換資料夾：不動內容、不算新版本，但 repo 裡的檔案要跟著搬（一次搬完只記一筆 commit）。"""
+        only, arg = ("AND id=?", [did]) if did else ("", [])
+        rows = self.run(f"SELECT * FROM docs WHERE owner=? AND folder=? {only}", user, old, *arg)
+        self.run(f"UPDATE docs SET folder=? WHERE owner=? AND folder=? {only}", new, user, old, *arg)
+        gone, put, now, msg = [], [], int(time.time()), f"移到「{new}」" if new else "移出資料夾"
+        moved = []
+        try:
+            for r in rows:
+                if r["deleted"] or not r["path"] or not r["head"]:
+                    continue
+                path = self.free_path(user, r["id"], r["name"], new)
+                v = path != r["path"] and self.one("SELECT name, blob FROM versions WHERE doc=? AND blob<>'' ORDER BY seq DESC LIMIT 1", r["id"])
+                if not v:
+                    continue
+                gone.append((r["path"], None))
+                put.append((path, self.read(user, v["blob"]).encode()))
+                moved.append((r["id"], user, v["name"], path, v["blob"], now, msg))
+                self.run("UPDATE docs SET path=? WHERE id=?", path, r["id"])  # 先佔住，同一批的檔名才不會撞
+            if moved:
+                self.git_commit(user, msg, now, gone + put)
+                c = self.db()
+                try:
+                    c.execute("BEGIN IMMEDIATE")
+                    c.executemany("INSERT INTO versions(doc,owner,name,path,blob,at,label,moved) VALUES(?,?,?,?,?,?,?,1)", moved)
+                    c.execute("COMMIT")
+                finally:
+                    c.close()
+        except Exception as e:  # 畫面上已經搬好；repo 這次沒跟上，把舊路徑放回去，下次存檔會再搬
+            print("搬資料夾沒記到 git:", e, flush=True)
+            for r in rows:
+                self.run("UPDATE docs SET path=? WHERE id=?", r["path"], r["id"])
+
+    def order_folders(self, user, names):
+        with self.lock(user):
+            have = self.folders(user)
+            want = [n for n in dict.fromkeys(names) if n in have]
+            for i, n in enumerate(want + [f for f in have if f not in want]):
+                self.run("UPDATE folders SET pos=? WHERE owner=? AND name=?", i, user, n)
+
+    def save(self, user, did, name, text, rev, commit, label="", folder=""):
         now = int(time.time())
         with self.lock(user):
             if not did:
                 did = secrets.token_urlsafe(12)
                 if not self.run("INSERT INTO docs(id,owner,name,text,rev,updated,pos) SELECT ?,?,?,?,1,?,(SELECT COALESCE(MIN(pos),0)-1 FROM docs WHERE owner=?) WHERE (SELECT COUNT(*) FROM docs WHERE owner=?)<?", did, user, name, text, now, user, user, MAX_DOCS):
                     raise Err(409, f"最多存 {MAX_DOCS} 份，請先到「最近刪除」永久刪掉一些")
+                if folder:
+                    self.add_folder(user, folder)
+                    self.run("UPDATE docs SET folder=? WHERE id=?", folder, did)
             else:
                 r = self.get(user, did)
                 if type(rev) is not int or r["rev"] != rev:
@@ -286,6 +378,8 @@ class Store:
     def restore(self, user, did):
         with self.lock(user):
             self.get(user, did, True)
+            if f := self.get(user, did, True)["folder"]:
+                self.add_folder(user, f, True)
             self.run("UPDATE docs SET deleted=NULL, path=NULL, pos=(SELECT MIN(pos)-1 FROM docs WHERE owner=?) WHERE id=?", user, did)
             self.version(user, did, "從最近刪除救回")
             return self.info(self.get(user, did))
@@ -304,12 +398,12 @@ class Store:
     # ───── 版本 ─────
     def versions(self, user, did):
         self.get(user, did)
-        return [dict(r) for r in self.run("SELECT seq,name,at,label FROM versions WHERE doc=? AND blob<>'' ORDER BY seq DESC LIMIT 1000", did)]
+        return [dict(r) for r in self.run("SELECT seq,name,at,label FROM versions WHERE doc=? AND blob<>'' AND moved=0 ORDER BY seq DESC LIMIT 1000", did)]
 
     def version_text(self, user, did, seq):
         self.get(user, did)
-        r = self.run("SELECT blob,name FROM versions WHERE doc=? AND blob<>'' AND seq<=? ORDER BY seq DESC LIMIT 2", did, seq)
-        if not r or not self.one("SELECT 1 FROM versions WHERE doc=? AND seq=?", did, seq):
+        r = self.run("SELECT blob,name FROM versions WHERE doc=? AND blob<>'' AND moved=0 AND seq<=? ORDER BY seq DESC LIMIT 2", did, seq)
+        if not r or not self.one("SELECT 1 FROM versions WHERE doc=? AND seq=? AND moved=0", did, seq):
             raise Err(404, "找不到這一版")
         return {"name": r[0]["name"], "text": self.read(user, r[0]["blob"]), "before": self.read(user, r[1]["blob"]) if len(r) > 1 else ""}
 
@@ -341,7 +435,7 @@ class Store:
 
     def by_token(self, token):
         r = self.one("SELECT * FROM docs WHERE share=? AND deleted IS NULL", token)
-        v = r and self.live(r) and self.one("SELECT seq,name,blob,at FROM versions WHERE doc=? AND blob<>'' ORDER BY seq DESC LIMIT 1", r["id"])
+        v = r and self.live(r) and self.one("SELECT seq,name,blob,at FROM versions WHERE doc=? AND blob<>'' AND moved=0 ORDER BY seq DESC LIMIT 1", r["id"])
         if not v:
             raise Err(404, "這個分享連結已經收回或過期")
         return r, v
@@ -457,10 +551,11 @@ class Store:
 
     # ───── 分支 ─────
     def top(self, did):
-        return self.one("SELECT MAX(seq) n FROM versions WHERE doc=? AND blob<>''", did)["n"]
+        return self.one("SELECT MAX(seq) n FROM versions WHERE doc=? AND blob<>'' AND moved=0", did)["n"]
 
     def branch(self, user, name, did=None, token=None):
-        """從自己的文件或分享連結開一份分支，放進我的文件。"""
+        """從自己的文件或分享連結開一份分支，放進我的文件（自己的就放同一個資料夾）。"""
+        folder = ""
         if token:
             p, v = self.by_token(token)
             if p["owner"] == user:
@@ -471,8 +566,8 @@ class Store:
             with self.lock(user):
                 self.version(user, did)
                 p = self.get(user, did)
-                src, text, seq = p["name"], p["text"], self.top(did)
-        n = self.save(user, None, name, text, None, True, f"從「{src[:40]}」開分支")
+                src, text, seq, folder = p["name"], p["text"], self.top(did), p["folder"]
+        n = self.save(user, None, name, text, None, True, f"從「{src[:40]}」開分支", folder)
         self.run("UPDATE docs SET up=?, up_token=?, up_name=?, up_seq=?, up_text=? WHERE id=?", p["id"], token, src, seq, text, n["id"])
         return n | {"of": src}
 
@@ -485,7 +580,7 @@ class Store:
             return {"doc": p, "name": p["name"], "blob": blob_id(p["text"].encode())} if p["owner"] == r["owner"] else None
         if p["share"] != r["up_token"] or not self.live(p):
             return None
-        v = self.one("SELECT seq,name,blob FROM versions WHERE doc=? AND blob<>'' ORDER BY seq DESC LIMIT 1", p["id"])
+        v = self.one("SELECT seq,name,blob FROM versions WHERE doc=? AND blob<>'' AND moved=0 ORDER BY seq DESC LIMIT 1", p["id"])
         return v and {"doc": p, "name": v["name"], "blob": v["blob"], "seq": v["seq"]}
 
     def up(self, user, did):

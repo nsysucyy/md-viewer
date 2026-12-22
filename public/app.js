@@ -28,6 +28,7 @@ const SAMPLE = {path: '使用說明.md', text: `# 使用說明
 
 - **版本紀錄**：用分支圖看每一版改了什麼、別人的修改從哪裡合進來，隨時可以還原
 - **兩台裝置一起改**：改不同段會自動合在一起，改到同一段才問你
+- **資料夾**：按「新資料夾」，把文件按住左邊的六個點拖進去，或用「移到資料夾」。備份也會照資料夾分
 - **排順序**：在「我的文件」按住左邊的六個點，上下拖
 - **分支**：分一份出來慢慢改，原本的不會動。可以拉原文的最新內容，改好再合併回去
 - **修改建議**：分享時可以開放別人提出修改，你看過再決定要不要合併。沒採用的也留著，隨時可以翻出來看
@@ -71,27 +72,27 @@ const copy = t => navigator.clipboard.writeText(t).then(() => say('已複製'), 
 const nav = on => { document.body.classList.toggle('nav', on); $('#menu').setAttribute('aria-expanded', on); };
 const keyOf = f => f.id ? 'id:' + f.id : f.key, now = () => [...files, ...cloud].find(f => keyOf(f) === cur);
 // sessionStorage：關掉分頁就清掉（公用電腦也安全）；登入來回跳轉時內容還在
-const save = () => { if (shared) return keepAsk(); Visual.flush(); try { sessionStorage.setItem(KEY, JSON.stringify({files, drafts: cloud.filter(f => f.dirty), owner, cur, editing, mode})); return true; } catch { return false; } };
+const save = () => { if (shared) return keepAsk(); Visual.flush(); try { sessionStorage.setItem(KEY, JSON.stringify({files, drafts: cloud.filter(f => f.dirty), opened: [...opened], owner, cur, editing, mode})); return true; } catch { return false; } };
 const isMd = p => /\.(md|markdown|mdown|mkd|mdx|txt)$/i.test(p), isPic = p => /\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i.test(p);
 
 // 相對路徑：先照所在資料夾找，再從專案根目錄找，最後只比檔名
 function find(href, has, all) {
-  let p; try { p = decodeURIComponent(new URL(href, 'http://x/' + now().path.split('/').map(encodeURIComponent).join('/')).pathname).slice(1); } catch { return; }
+  let p; try { p = decodeURIComponent(new URL(href, 'http://x/' + full(now()).split('/').map(encodeURIComponent).join('/')).pathname).slice(1); } catch { return; }
   if (has(p)) return p;
-  const root = now().path.split('/')[0] + '/' + p; if (has(root)) return root;
+  const root = full(now()).split('/')[0] + '/' + p; if (has(root)) return root;
   const same = all().filter(x => x.split('/').pop() === p.split('/').pop());
   return same.length === 1 ? same[0] : undefined;
 }
 const isRel = h => h && !/^([a-z][a-z\d+.-]*:|\/\/|#)/i.test(h);
 
 const clean = html => DOMPurify.sanitize(html, {RETURN_DOM_FRAGMENT: true, SANITIZE_NAMED_PROPS: true, FORBID_TAGS: ['style', 'form', 'button', 'select', 'textarea', 'video', 'audio', 'dialog'], FORBID_ATTR: ['style', 'srcset', 'contenteditable']});
-const label = () => { const f = now(); $('#path').textContent = f ? f.path : ''; };
+const label = () => { const f = now(); $('#path').textContent = f ? f.path : ''; if (f?.id && f.folder && !shared) $('#path').append(el('small', 'where', f.folder)); };
 function render() {
   const f = now(); if (!f) { cur = ''; editing = false; }
   const src = editing && mode === 'source';
   $('#start').hidden = !!f; $('#doc').hidden = !f;
   document.body.classList.toggle('editing', editing); document.body.classList.toggle('split', src); if (!src) document.body.classList.remove('prev');
-  for (const [id, on] of [['path', !editing || shared], ['name', editing && !shared], ['src', !editing], ['copy', !editing], ['edit', !editing && (!shared || askable()), ], ['quit', editing && shared], ['sendask', editing && shared], ['share', !!me && !shared], ['fork', !!shared && !!f && !editing && !A.own], ['branch', !!f?.id && !shared && !editing], ['log', !!f?.id && !shared], ['done', editing && !shared], ['save', editing && !shared], ['tools', editing], ['ed', src]]) $('#' + id).hidden = !on;
+  for (const [id, on] of [['path', !editing || shared], ['name', editing && !shared], ['src', !editing], ['copy', !editing], ['edit', !editing && (!shared || askable()), ], ['quit', editing && shared], ['sendask', editing && shared], ['share', !!me && !shared], ['fork', !!shared && !!f && !editing && !A.own], ['branch', !!f?.id && !shared && !editing], ['move', !!f?.id && !shared && !editing], ['log', !!f?.id && !shared], ['done', editing && !shared], ['save', editing && !shared], ['tools', editing], ['ed', src]]) $('#' + id).hidden = !on;
   label(); $('#src').setAttribute('aria-pressed', raw);
   if (f && editing && $('#name').value !== f.path) $('#name').value = f.path;
   $('#edit').textContent = shared ? A.asks[0]?.state === 'open' ? '繼續改' : '提出修改' : '編輯'; note();
@@ -152,7 +153,7 @@ function jump(id) {
 async function open(key) {
   let f = [...files, ...cloud].find(x => keyOf(x) === key); if (!f) return;
   if (f.id && !f.dirty) try { await fresh(f); } catch (e) { if (f.text == null) return say(e.message); }
-  cur = key; raw = editing = false; render(); main.scrollTop = 0; save();
+  cur = key; raw = editing = false; if (f.folder) opened.add(f.folder); render(); main.scrollTop = 0; save();
 }
 art.onclick = e => {
   const a = e.target.closest('a[href]'); if (!a) return;
@@ -161,39 +162,58 @@ art.onclick = e => {
   if (h[0] === '#') { e.preventDefault(); h.length > 1 ? jump(h.slice(1)) : main.scrollTop = 0; }
   else if (isRel(h)) {
     e.preventDefault();
-    const all = [...files, ...cloud], p = find(h, x => all.some(f => f.path === x), () => all.map(f => f.path));
+    const all = [...files, ...cloud], p = find(h, x => all.some(f => full(f) === x), () => all.map(full));
     if (!p) return say('「' + h + '」還沒打開，用「資料夾」一起讀就能連過去');
-    const i = h.indexOf('#'); open(keyOf(all.find(f => f.path === p))).then(() => { if (i > 0) jump(h.slice(i + 1)); });
+    const i = h.indexOf('#'); open(keyOf(all.find(f => full(f) === p))).then(() => { if (i > 0) jump(h.slice(i + 1)); });
   }
 };
 
 const count = (t, q) => t.toLowerCase().split(q).length - 1, query = () => $('#q').value.trim().toLowerCase();
-let drag = null;
-function grip(f, row) { // 拖把手調順序；鍵盤用上下鍵
-  const g = el('button', 'grip'); g.append(icon('grip')); g.setAttribute('aria-label', '調整「' + f.path + '」的順序，拖曳或按上下鍵'); g.title = '拖曳調整順序'; row.dataset.id = f.id;
-  g.onpointerdown = e => { if (e.button) return; e.preventDefault(); g.focus(); g.setPointerCapture(e.pointerId); drag = {off: e.clientY - row.getBoundingClientRect().top}; row.classList.add('drag'); };
+let drag = null, folders = [], opened = new Set(); // 資料夾預設收合，打開過的記在這個分頁
+const full = f => f.folder ? f.folder + '/' + f.path : f.path;
+// 拖把手調順序；鍵盤用上下鍵。文件拖過資料夾標題就換資料夾，資料夾只和資料夾換
+function grip(row, name, sel, done) {
+  const g = el('button', 'grip'), near = d => { let x = row; do x = d < 0 ? x.previousElementSibling : x.nextElementSibling; while (x && sel && !x.matches(sel)); return x; }; g.append(icon('grip')); g.setAttribute('aria-label', '調整「' + name + '」的順序，拖曳或按上下鍵'); g.title = '拖曳調整順序';
+  const into = () => { const box = row.parentElement; let h = row; for (const x of box.querySelectorAll('.into')) x.classList.remove('into'); if (!sel) { while (h && !h.matches('.folder')) h = h.previousElementSibling; h?.classList.add('into'); } };
+  g.onpointerdown = e => { if (e.button) return; e.preventDefault(); g.focus(); g.setPointerCapture(e.pointerId); drag = {off: e.clientY - row.getBoundingClientRect().top}; row.classList.add('drag'); if (sel) row.parentElement.classList.add('sorting'); };
   g.onpointermove = e => {
     if (!drag) return; const nav = $('#nav'), box = nav.getBoundingClientRect(); if (e.clientY < box.top + 50) nav.scrollTop -= 12; else if (e.clientY > box.bottom - 50) nav.scrollTop += 12;
     row.style.transform = ''; const mid = e.clientY - drag.off + row.offsetHeight / 2, half = x => { const r = x.getBoundingClientRect(); return r.top + r.height / 2; };
-    for (let x; (x = row.previousElementSibling) && mid < half(x);) row.after(x); for (let x; (x = row.nextElementSibling) && mid > half(x);) row.before(x); // 搬鄰居、不搬自己，手指才不會放掉
-    row.style.transform = `translateY(${e.clientY - drag.off - row.getBoundingClientRect().top}px)`;
+    for (let x; (x = near(-1)) && mid < half(x);) row.after(x); for (let x; (x = near(1)) && mid > half(x);) row.before(x); // 搬鄰居、不搬自己，手指才不會放掉
+    into(); row.style.transform = `translateY(${e.clientY - drag.off - row.getBoundingClientRect().top}px)`;
   };
-  g.onpointerup = g.onpointercancel = () => { if (!drag) return; drag = null; reorder(row.parentElement); };
-  g.onkeydown = e => { const d = {ArrowUp: -1, ArrowDown: 1}[e.key]; if (!d) return; e.preventDefault(); const x = d < 0 ? row.previousElementSibling : row.nextElementSibling; if (!x) return; d < 0 ? row.after(x) : row.before(x); const id = f.id; reorder(row.parentElement); $(`#cloud [data-id="${id}"] .grip`)?.focus(); };
+  g.onpointerup = g.onpointercancel = () => { if (!drag) return; drag = null; const box = row.parentElement; box.classList.remove('sorting'); done(box); };
+  g.onkeydown = e => { const d = {ArrowUp: -1, ArrowDown: 1}[e.key]; if (!d) return; e.preventDefault(); const x = near(d); if (!x) return; d < 0 ? row.after(x) : row.before(x); const {id, folder} = row.dataset; done(row.parentElement, true); $(id ? `#cloud [data-id="${id}"] .grip` : `#cloud [data-folder="${CSS.escape(folder)}"] .grip`)?.focus(); };
   return g;
 }
-async function reorder(box) {
-  const ids = [...box.children].map(x => x.dataset.id), was = cloud.map(f => f.id); if (ids.join() === was.join()) return list();
-  cloud.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); list(); save();
-  try { await api('PUT', '', {ids}, '/api/order'); } catch (e) { say('順序沒存到：' + e.message); }
+async function reorder(box, show) {
+  const ids = [], went = []; let g = box.querySelector('.folder')?.dataset.folder || ''; // 拖到最上面算第一個資料夾
+  for (const x of box.children) if (x.dataset.folder != null) g = x.dataset.folder; else if (x.dataset.id) { ids.push(x.dataset.id); const f = cloud.find(f => f.id === x.dataset.id); if ((f.folder || '') !== g) went.push([f, f.folder || '', g]); }
+  const was = cloud.map(f => f.id), set = new Set(ids), by = new Map(cloud.map(f => [f.id, f])); let k = 0; // 收合的沒畫出來，留在原位
+  cloud = cloud.map(f => set.has(f.id) ? by.get(ids[k++]) : f); for (const [f, , to] of went) { f.folder = to; if (show && to) opened.add(to); }
+  label(); list(); save();
+  for (const [f, from, to] of went) try { await api('PUT', '/' + f.id + '/folder', {folder: to}); if (!show) say(to ? '已移到「' + to + '」' : '已移出資料夾'); } catch (e) { f.folder = from; label(); list(); return say('沒搬成功：' + e.message); }
+  if (cloud.map(f => f.id).join() !== was.join()) try { await api('PUT', '', {ids: cloud.map(f => f.id)}, '/api/order'); } catch (e) { say('順序沒存到：' + e.message); }
+}
+async function reorderFolders(box) {
+  const was = folders.join('\n'); folders = [...box.querySelectorAll('.folder:not(.rest)')].map(x => x.dataset.folder); list(); if (folders.join('\n') === was) return;
+  try { await api('PUT', '', {order: folders}, '/api/folders'); } catch (e) { say('順序沒存到：' + e.message); }
+}
+function head(g, n, q) { // 資料夾標題；g 空的是「沒放資料夾」
+  const row = el('div', 'folder' + (g ? '' : ' rest')), on = q || opened.has(g), b = el(g ? 'button' : 'div', 'fname'); row.dataset.folder = g;
+  if (g) b.append(icon(on ? 'folderopen' : 'folder')); b.append(el('span', '', g || '沒放資料夾')); if (g) b.append(el('small', '', n)); if (!g) { row.append(b); return row; }
+  b.title = g; b.setAttribute('aria-expanded', !!on); b.onclick = () => { if (q) return; opened.has(g) ? opened.delete(g) : opened.add(g); list(); save(); $(`#cloud [data-folder="${CSS.escape(g)}"] .fname`)?.focus(); };
+  const m = el('button', 'fmore'); m.append(icon('more')); m.setAttribute('aria-label', '整理資料夾「' + g + '」'); m.onclick = () => editFolder(g);
+  if (!q && folders.length > 1) row.append(grip(row, g, '.folder:not(.rest)', reorderFolders)); row.append(b, m); return row;
 }
 function list() {
   if (drag) return;
   const q = query();
   for (const [box, all, mine] of [[$('#files'), files], [$('#cloud'), cloud, true]]) {
-    box.replaceChildren();
-    for (const f of all) {
-      const n = q ? count(f.text || '', q) + count(f.path, q) : 0; if (q && !n) continue;
+    box.replaceChildren(); const hit = f => !q || count(f.text || '', q) + count(full(f), q), dirs = mine ? [...new Set([...folders, ...cloud.map(f => f.folder || '')])].filter(Boolean) : [];
+    for (const g of [...dirs, '']) { const inside = all.filter(f => !mine || (f.folder || '') === g); if (dirs.length && (!q || inside.some(hit))) box.append(head(g, inside.length, q)); if (g && !q && !opened.has(g)) continue;
+    for (const f of inside) {
+      const n = q ? count(f.text || '', q) + count(full(f), q) : 0; if (q && !n) continue;
       const on = keyOf(f) === cur, row = el('div', 'file' + (on ? ' on' : '')), b = el('button', 'open', f.path.split('/').pop()), d = el('button', 'del', '✕');
       const sub = [f.path.split('/').slice(0, -1).join('/'), f.dirty ? '未儲存' : mine && !f.saved && '草稿', mine && f.asks > 0 && f.asks + ' 個修改建議', mine && f.of && '「' + f.of.replace(/\.md$/i, '') + '」的分支', mine && f.shared && '分享中', mine && new Date(f.updated * 1000).toLocaleDateString('zh-TW'), q && n + ' 處'].filter(Boolean).join(' · ');
       if (sub) b.append(el('small', '', sub));
@@ -206,8 +226,8 @@ function list() {
         else files = files.filter(x => x !== f);
         render(); save();
       };
-      if (mine && !q && cloud.length > 1) row.append(grip(f, row)); row.append(b, d); box.append(row);
-    }
+      if (g) row.classList.add('in'); if (mine) row.dataset.id = f.id; if (mine && !q && (cloud.length > 1 || dirs.length)) row.append(grip(row, f.path, '', reorder)); row.append(b, d); box.append(row);
+    } }
     if (!box.children.length) box.append(el('p', '', q ? '沒有符合的檔案' : '還沒有存任何文件'));
   }
   $('#localbox').hidden = !files.length; $('#cloudbox').hidden = !me || shared; $('#who').hidden = !me; $('#who').textContent = me || '';
@@ -351,7 +371,8 @@ async function send(f, commit, label) {
   busy = commit ? 2 : 1; if (here() && editing) mark();
   try {
     for (let n = 0; n < 8; n++) {
-      const sent = {name: f.path, text: f.text, commit: !!commit}; if (label) sent.label = label;
+      if (!f.id && f.path.includes('/')) { const i = f.path.lastIndexOf('/'); f.folder = f.path.slice(0, i); f.path = f.path.slice(i + 1) || '未命名.md'; if (here() && editing) $('#name').value = f.path; } // 從電腦資料夾打開的，照原本的資料夾放
+      const sent = {name: f.path, text: f.text, commit: !!commit}; if (!f.id) sent.folder = f.folder || ''; if (label) sent.label = label;
       let r;
       try { r = f.id ? await api('PUT', '/' + f.id, {...sent, rev: f.rev}) : await api('POST', '', sent); }
       catch (e) {
@@ -365,8 +386,8 @@ async function send(f, commit, label) {
       }
       flush(); const on = here(), same = f.text === sent.text && f.path === sent.name;
       files = files.filter(x => x !== f); if (!cloud.includes(f)) cloud.unshift(f);
-      Object.assign(f, {id: r.id, rev: r.rev, updated: r.updated, saved: r.saved && same, shared: r.shared, up: r.up, of: r.of, base: sent.text, baseName: r.name, dirty: !same}); if (same) f.path = r.name;
-      if (on) cur = keyOf(f); trouble = '';
+      Object.assign(f, {id: r.id, rev: r.rev, updated: r.updated, saved: r.saved && same, shared: r.shared, up: r.up, of: r.of, folder: r.folder, base: sent.text, baseName: r.name, dirty: !same}); if (same) f.path = r.name;
+      if (r.folder && !folders.includes(r.folder)) { folders.push(r.folder); opened.add(r.folder); } if (on) cur = keyOf(f); trouble = '';
       if (r.warn) say(r.warn); else if (commit) say(label || '已儲存');
       return same || !commit;
     }
@@ -415,7 +436,7 @@ function swap(f, text) {
 }
 async function fresh(f) { // 拿最新的；這段時間開始打字就算了，存檔時會合併
   const d = await api('GET', '/' + f.id); if (f.dirty) return;
-  f.asks = d.asks ?? f.asks; f.up = d.up; f.of = d.of; const changed = f.text != null && f.text !== d.text; Object.assign(f, {rev: d.rev, updated: d.updated, saved: d.saved, shared: d.shared, base: d.text, baseName: d.name, path: d.name});
+  f.asks = d.asks ?? f.asks; f.up = d.up; f.of = d.of; f.folder = d.folder; const changed = f.text != null && f.text !== d.text; Object.assign(f, {rev: d.rev, updated: d.updated, saved: d.saved, shared: d.shared, base: d.text, baseName: d.name, path: d.name});
   if (changed) swap(f, d.text); else f.text = d.text;
 }
 document.addEventListener('visibilitychange', () => {
@@ -690,9 +711,45 @@ async function endAsk(yes) {
 }
 $('#ayes').onclick = () => endAsk(true); $('#ano').onclick = () => endAsk(false);
 
+// ---- 資料夾 ----
+const same = n => folders.find(x => x.toLowerCase() === n.toLowerCase()), tidyName = t => t.split('/').map(x => x.trim()).filter(Boolean).join('/');
+let fo = null; // 正在改的資料夾；空的是新增
+function editFolder(g) {
+  fo = g; $('#fobox h2').textContent = g ? '整理資料夾' : '新資料夾'; $('#foname').value = g; $('#fook').textContent = g ? '改名' : '建立'; $('#fodel').hidden = !g; $('#fobox').showModal(); $('#foname').select();
+}
+$('#bfolder').onclick = () => editFolder('');
+$('#fono').onclick = () => $('#fobox').close();
+$('#foname').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('#fook').click(); } };
+$('#fook').onclick = async () => {
+  const to = tidyName($('#foname').value), g = fo; if (!to) return say('先取個名稱'); if (to === g) return $('#fobox').close();
+  try {
+    folders = await api(g ? 'PUT' : 'POST', '', g ? {name: g, to} : {name: to}, '/api/folders'); $('#fobox').close();
+    if (g) { for (const f of cloud) if (f.folder === g) f.folder = to; if (opened.delete(g)) opened.add(to); } else opened.add(to);
+    label(); list(); save(); if (!g) say('已建立「' + to + '」，把文件拖進去就好');
+  } catch (e) { say(e.message); }
+};
+$('#fodel').onclick = async () => {
+  const g = fo, n = cloud.filter(f => f.folder === g).length; if (!confirm('刪除「' + g + '」這個資料夾嗎？' + (n ? '裡面的 ' + n + ' 份文件會移出來，不會被刪掉。' : ''))) return;
+  try { folders = await api('DELETE', '', {name: g}, '/api/folders'); $('#fobox').close(); for (const f of cloud) if (f.folder === g) f.folder = ''; opened.delete(g); label(); list(); save(); say('資料夾刪掉了' + (n ? '，文件都還在' : '')); } catch (e) { say(e.message); }
+};
+async function moveTo(f, to) {
+  const from = f.folder || ''; if (from === to) return $('#movebox').close();
+  try { await api('PUT', '/' + f.id + '/folder', {folder: to}); f.folder = to; if (to) opened.add(to); $('#movebox').close(); label(); list(); save(); say(to ? '已移到「' + to + '」' : '已移出資料夾'); } catch (e) { say(e.message); }
+}
+$('#move').onclick = () => {
+  const f = now(), box = $('#mlist'); more(false); box.replaceChildren(); $('#mnew').value = '';
+  for (const g of [...folders, '']) { const b = el('button'), on = (f.folder || '') === g; b.append(icon(g ? 'folder' : 'copy'), el('span', '', g || '不放資料夾')); if (on) { b.setAttribute('aria-current', 'true'); b.append(el('small', '', '現在在這裡')); } b.onclick = () => moveTo(f, g); if (g || folders.length) box.append(b); }
+  $('#movebox').showModal(); if (folders.length) box.querySelector('[aria-current]')?.focus(); else $('#mnew').focus();
+};
+$('#mnew').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('#mgo').click(); } };
+$('#mgo').onclick = async () => {
+  const to = tidyName($('#mnew').value), f = now(); if (!to) return say('先取個名稱');
+  try { const old = same(to); if (!old) folders = await api('POST', '', {name: to}, '/api/folders'); await moveTo(f, old || to); } catch (e) { say(e.message); }
+};
+
 // ---- 分支 ----
 async function goto(id) { // 打開我的文件裡的某一份；清單上還沒有就先重抓
-  if (!cloud.some(f => f.id === id)) try { const old = cloud; cloud = (await api('GET')).map(d => old.find(o => o.id === d.id) || {path: d.name, ...d}); for (const o of old) if (o.dirty && !cloud.includes(o)) cloud.unshift(o); } catch (e) { return say(e.message); }
+  if (!cloud.some(f => f.id === id)) try { const old = cloud; folders = await api('GET', '', undefined, '/api/folders'); cloud = (await api('GET')).map(d => old.find(o => o.id === d.id) || {path: d.name, ...d}); for (const o of old) if (o.dirty && !cloud.includes(o)) cloud.unshift(o); } catch (e) { return say(e.message); }
   if (cloud.some(f => f.id === id)) await open('id:' + id); else say('找不到這份文件，可能已經刪除');
 }
 function openBranch() {
@@ -747,7 +804,7 @@ async function tdraw() {
   const box = $('#tlist'); box.replaceChildren(el('p', '', all.length ? '救回來會回到「我的文件」。永久刪除會連所有版本一起清掉，救不回來。' : '這裡是空的。刪掉的文件會先放在這裡。'));
   for (const d of all) {
     const row = el('div', 'trow'), a = el('button', '', '救回來'), b = el('button', 'bad', '永久刪除'); row.append(el('span', '', d.name), a, b); box.append(row);
-    a.onclick = async () => { try { const r = await api('POST', '/' + d.id, {}, '/api/trash'); cloud.unshift({path: r.name, ...r}); list(); say('已救回「' + r.name + '」'); tdraw(); } catch (e) { say(e.message); } };
+    a.onclick = async () => { try { const r = await api('POST', '/' + d.id, {}, '/api/trash'); cloud.unshift({path: r.name, ...r}); list(); if (r.folder && !folders.includes(r.folder)) folders.push(r.folder); list(); say('已救回「' + r.name + '」' + (r.folder ? '，在「' + r.folder + '」裡' : '')); tdraw(); } catch (e) { say(e.message); } };
     b.onclick = async () => { if (b.textContent === '永久刪除') { b.textContent = '確定刪除'; setTimeout(() => { b.textContent = '永久刪除'; }, 4000); return; } try { await api('DELETE', '/' + d.id, {}, '/api/trash'); say('已永久刪除'); tdraw(); } catch (e) { say(e.message); } };
   }
   return true;
@@ -776,17 +833,17 @@ async function start() {
   let s; try { s = JSON.parse(sessionStorage.getItem(KEY)); } catch {}
   try { fs = Math.min(26, Math.max(13, +localStorage.getItem(KEY + '-fs') || 17)); } catch {}
   document.documentElement.style.setProperty('--fs', fs + 'px');
-  if (s) { files = s.files; cloud = s.drafts; owner = s.owner; cur = s.cur; mode = s.mode || 'visual'; }
+  if (s) { files = s.files; cloud = s.drafts; opened = new Set(s.opened); owner = s.owner; cur = s.cur; mode = s.mode || 'visual'; }
   render();
   try {
     const r = await fetch('/api/me'); if (!r.ok) throw Error('登入服務暫時連不上，還是可以貼上來看');
     me = (await r.json()).user; if (want && me) history.replaceState(null, '', '/');
     if (want && !me) { save(); going = true; location.href = 'https://sso.on4g.org/?redirect=' + encodeURIComponent(location.origin + '/?doc=' + want); return; }
     if (me) {
-      if (owner !== me) cloud = []; // 換人登入：不顯示上一位的草稿
+      if (owner !== me) { cloud = []; opened.clear(); } // 換人登入：不顯示上一位的草稿
       owner = me;
-      const old = cloud;
-      cloud = (await api('GET')).map(d => old.find(o => o.id === d.id) || {path: d.name, ...d});
+      const old = cloud, [docs, dirs] = await Promise.all([api('GET'), api('GET', '', undefined, '/api/folders')]); folders = dirs;
+      cloud = docs.map(d => old.find(o => o.id === d.id) || {path: d.name, ...d});
       for (const o of old) if (!cloud.some(c => c.id === o.id)) cloud.unshift(o);
       // 還沒開始做別的事，才回到剛剛那一份
       if (want) { const f = cloud.find(x => x.id === want); if (f) { await open(keyOf(f)); if (f.asks > 0) openAsks(f); } else say('找不到這份文件，可能已經刪除'); }
@@ -798,7 +855,7 @@ async function start() {
   } catch (e) { say(e.message); }
   $('#login').hidden = !!me; render(); save();
 }
-const I = {branch: 'M6 7v10M6 7a2 2 0 100-4 2 2 0 000 4zM6 21a2 2 0 100-4 2 2 0 000 4zM18 9a2 2 0 100-4 2 2 0 000 4zM18 9c0 4-3 5-7 6-3 .7-5 1-5 2', menu: 'M4 6h16M4 12h16M4 18h16', plus: 'M12 5v14M5 12h14', src: 'M8 7l-5 5 5 5M16 7l5 5-5 5', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3', redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3',
+const I = {folder: 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z', folderopen: 'M3 17V7a2 2 0 012-2h4l2 2h6a2 2 0 012 2v1M3 17l2.5-7H22l-2.500 7.500a2 2 0 01-1.900 1.500H5a2 2 0 01-2-2z', branch: 'M6 7v10M6 7a2 2 0 100-4 2 2 0 000 4zM6 21a2 2 0 100-4 2 2 0 000 4zM18 9a2 2 0 100-4 2 2 0 000 4zM18 9c0 4-3 5-7 6-3 .7-5 1-5 2', menu: 'M4 6h16M4 12h16M4 18h16', plus: 'M12 5v14M5 12h14', src: 'M8 7l-5 5 5 5M16 7l5 5-5 5', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3', redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3',
   link: 'M10 14a4 4 0 006 0l3-3a4 4 0 00-6-6l-1 1M14 10a4 4 0 00-6 0l-3 3a4 4 0 006 6l1-1', ul: 'M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01', ol: 'M10 6h11M10 12h11M10 18h11M4 4v4M3 8h2M3 14c0-2 3-2 3 0 0 1-3 2-3 4h3', task: 'M12 7h9M12 17h9M3 7l2 2 4-4M3 17l2 2 4-4',
   quote: 'M9 6H4v6h5V6zm0 6c0 3-1 5-4 6M20 6h-5v6h5V6zm0 6c0 3-1 5-4 6', pre: 'M4 4h16v16H4zM9 10l-2 2 2 2M15 10l2 2-2 2', table: 'M3 5h18v14H3zM3 10h18M3 15h18M10 5v14', image: 'M3 5h18v14H3zM3 16l5-5 5 5 3-3 5 5M15 9h.01', hr: 'M3 12h18', math: 'M18 5H6l7 7-7 7h12', share: 'M12 15V3M8 7l4-4 4 4M5 12v8h14v-8', log: 'M12 7v5l4 2M3 12a9 9 0 109-9 9 9 0 00-8 5M3 4v5h5', more: 'M5 12h.01M12 12h.01M19 12h.01', grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6'};
 function icon(k) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', I[k]); s.append(p); return s; }

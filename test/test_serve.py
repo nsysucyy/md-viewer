@@ -7,7 +7,7 @@ from pathlib import Path
 class SSO(BaseHTTPRequestHandler):
     def do_GET(self):
         t = self.headers.get("Cookie", "").removeprefix("on4g_sso=")
-        b = json.dumps({"authenticated": t in ("amy", "bob", "carol", "dan", "eve", "fay", "fay2", "gus", "hal", "ivy", "joe", "kim", "lee", "mia", "ned"), "username": t, "role": "user"}).encode()
+        b = json.dumps({"authenticated": t in ("amy", "bob", "carol", "dan", "eve", "fay", "fay2", "gus", "hal", "ivy", "joe", "kim", "lee", "mia", "ned", "oli"), "username": t, "role": "user"}).encode()
         self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 
     def log_message(self, *a): pass
@@ -168,6 +168,23 @@ class T(unittest.TestCase):
         send("gus", "再來"); self.assertEqual(call("DELETE", u, "gus", {})[0], 200); self.assertEqual(call("DELETE", u, "gus", {})[0], 404); self.assertEqual(len(asks()), 4); self.assertEqual(st.run("SELECT text FROM asks WHERE state='withdrawn' AND doc=?", d["id"])[0]["text"], "")
         send("gus", "留著"); call("PUT", p + "/share", "amy", {"on": False}); self.assertEqual(send("bob", "x")[0], 404); self.assertEqual(asks()[0]["author"], "gus"); self.assertFalse(call("PUT", p + "/share", "amy", {"on": True})[1]["edit"])
         call("DELETE", p, "amy", {}); call("DELETE", p.replace("docs", "trash"), "amy", {}); self.assertEqual(st.run("SELECT * FROM asks WHERE doc=?", d["id"]), [])
+
+    def test_folders(self):
+        G = lambda q: call("GET", q, "oli")[1]; F = "/api/folders"; tree = lambda: sorted(subprocess.run(["git", "-C", str(st.repo("oli")), "-c", "core.quotepath=off", "ls-tree", "-r", "--name-only", "main"], capture_output=True, text=True, check=True).stdout.split("\n")[:-1])
+        c, l, *_ = call("POST", F, "oli", {"name": " 大二 / 微積分 "}); self.assertEqual((c, l), (200, ["大二/微積分"])); self.assertEqual([call("POST", F, "oli", {"name": n})[0] for n in ("大二/微積分", "  ", "//", 3)], [409, 400, 400, 400]); self.assertEqual(call("GET", F)[0], 401)
+        self.assertEqual(call("POST", F, "oli", {"name": "雜.md"})[1], ["大二/微積分", "雜.md"]); a, p = self.new("oli", name="筆記.md", text="甲\n"); b, q = self.new("oli", name="筆記.md", text="乙\n"); self.assertEqual(tree(), ["筆記 (2).md", "筆記.md"])
+        mv = lambda p, f, who="oli": call("PUT", p + "/folder", who, {"folder": f})[0]; self.assertEqual([mv(p, "大二/微積分"), mv(q, "大二/微積分"), mv(p, "沒有這個"), mv(p, "", "amy")], [200, 200, 404, 404]); self.assertEqual(tree(), ["大二/微積分/筆記 (2).md", "大二/微積分/筆記.md"])
+        self.assertEqual({x["folder"] for x in G("/api/docs")}, {"大二/微積分"}); self.assertEqual(len(G(p + "/versions")), 1); self.assertEqual(G(p)["rev"], 1)  # 換位置不是新版本，也不會害別台存檔衝突
+        k = call("PUT", p + "/share", "oli", {"on": True})[1]["token"]; s = call("GET", f"/api/share/{k}")[1]; self.assertNotIn("微積分", json.dumps(s, ensure_ascii=False)); self.assertEqual(s["seq"], G(p + "/versions")[0]["seq"])
+        n = call("POST", p + "/branches", "oli", {"name": "分支.md"})[1]; self.assertEqual(n["folder"], "大二/微積分"); self.assertEqual(G(p + "/branches")[0]["seq"], s["seq"])
+        self.assertEqual(call("PUT", F, "oli", {"name": "大二/微積分", "to": "雜.MD"})[0], 409); self.assertEqual(call("PUT", F, "oli", {"name": "大二/微積分", "to": "微積分"})[1], ["微積分", "雜.md"]); self.assertEqual(tree(), ["微積分/分支.md", "微積分/筆記 (2).md", "微積分/筆記.md"]); self.assertEqual(call("PUT", F, "oli", {"order": ["雜.md", "x"]})[1], ["雜.md", "微積分"])
+        mv(q, "雜.md"); self.assertIn("雜.md_/筆記.md", tree()); call("PUT", q, "oli", {"name": "改名.md", "text": "乙2\n", "rev": 1, "commit": True}); self.assertIn("雜.md_/改名.md", tree()); v = G(q + "/versions"); self.assertEqual(len(v), 2); self.assertEqual(G(f"{q}/versions/{v[0]['seq']}")["before"], "乙\n")
+        d, w = self.new("oli", name="直接.md", folder="新的/一層"); self.assertEqual(d["folder"], "新的/一層"); self.assertIn("新的/一層", G(F)); self.assertIn("新的/一層/直接.md", tree())
+        # 刪資料夾不刪文件；刪掉的文件救回來會放回原本的資料夾
+        call("DELETE", w, "oli", {}); self.assertEqual(call("DELETE", F, "oli", {"name": "微積分"})[1], ["雜.md", "新的/一層"]); self.assertEqual({x["name"]: x["folder"] for x in G("/api/docs")}, {"筆記.md": "", "改名.md": "雜.md", "分支.md": ""}); self.assertEqual(tree(), ["分支.md", "筆記.md", "雜.md_/改名.md"])
+        call("DELETE", w.replace("docs", "trash"), "oli", {}); before = tree(); self.assertEqual(before, ["分支.md", "筆記.md", "雜.md_/改名.md"]); self.assertEqual(st.version_text("oli", a["id"], G(p + "/versions")[0]["seq"])["text"], "甲\n")  # 重建過的 repo 也對
+        call("DELETE", q, "oli", {}); call("DELETE", F, "oli", {"name": "雜.md"}); call("POST", q.replace("docs", "trash"), "oli", {}); self.assertEqual(G(q)["folder"], ""); mv(p, "新的/一層"); call("DELETE", p, "oli", {}); call("POST", p.replace("docs", "trash"), "oli", {}); self.assertIn("新的/一層/筆記.md", tree())
+        self.assertEqual(st.free_path("oli", "x", "a.md", "../.git/x"), "未命名/git/x/a.md")
 
     def test_branch(self):
         d, p = self.new("lee", name="公告.md", text="一\n\n二\n\n三\n"); G = lambda q, who="lee": call("GET", q, who)[1]; J = lambda q, who="lee", **k: call("POST", q, who, k)[:2]; txt = lambda q, who="lee": G(q, who)["text"]

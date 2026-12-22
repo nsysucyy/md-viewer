@@ -22,7 +22,7 @@
 <aside id="nav">
   <input id="q" type="search" placeholder="搜尋所有檔案" aria-label="搜尋所有檔案" autocomplete="off">
   <div id="hits" hidden><span></span><button id="prev">上一個</button><button id="next">下一個</button></div>
-  <div id="cloudbox" hidden><h2>我的文件<button id="btrash">最近刪除</button></h2><div id="cloud"></div></div>
+  <div id="cloudbox" hidden><h2>我的文件<button id="bfolder">新資料夾</button><button id="btrash">最近刪除</button></h2><div id="cloud"></div></div>
   <div id="localbox"><h2>這個分頁<button id="clear">全部移除</button></h2><div id="files"></div></div>
   <h2 id="tochead">大綱</h2><div id="toc"></div>
 </aside>
@@ -39,7 +39,7 @@
       <button id="share" data-i="share" title="分享">分享</button>
       <button id="fork" data-i="branch" title="開分支" hidden>開分支</button>
       <div id="morebox"><button id="more" data-i="more" aria-label="更多" aria-expanded="false" aria-controls="extra"></button>
-        <div id="extra"><button id="log" data-i="log" title="版本紀錄"><span>版本紀錄</span></button><button id="branch" data-i="branch" title="開分支"><span>開分支</span></button><button id="src" data-i="src" title="看原始碼" aria-pressed="false"><span>看原始碼</span></button><button id="copy" data-i="copy" title="複製原始碼"><span>複製原始碼</span></button><button id="small" title="縮小文字"><b>A−</b><span>縮小文字</span></button><button id="big" title="放大文字"><b>A＋</b><span>放大文字</span></button></div></div>
+        <div id="extra"><button id="log" data-i="log" title="版本紀錄"><span>版本紀錄</span></button><button id="branch" data-i="branch" title="開分支"><span>開分支</span></button><button id="move" data-i="folder" title="移到資料夾"><span>移到資料夾</span></button><button id="src" data-i="src" title="看原始碼" aria-pressed="false"><span>看原始碼</span></button><button id="copy" data-i="copy" title="複製原始碼"><span>複製原始碼</span></button><button id="small" title="縮小文字"><b>A−</b><span>縮小文字</span></button><button id="big" title="放大文字"><b>A＋</b><span>放大文字</span></button></div></div>
       <button id="quit" hidden>不改了</button><button id="done" hidden>完成</button><button id="edit" class="go">編輯</button><button id="save" class="go" hidden>儲存</button><button id="sendask" class="go" hidden>送出修改</button></div>
       <div id="tools" hidden><div class="seg"><button id="mv">排版</button><button id="ms">原始碼</button></div><button id="view" data-i="eye" aria-pressed="false">預覽</button><div id="fmt"><button data-c="undo" data-i="undo" title="復原" aria-label="復原"></button><button data-c="redo" data-i="redo" title="重做" aria-label="重做"></button><i></i><button data-c="h1" title="大標題">H1</button><button data-c="h2" title="中標題">H2</button><button data-c="h3" title="小標題">H3</button><i></i><button data-c="bold" title="粗體" aria-label="粗體"><b>B</b></button><button data-c="italic" title="斜體" aria-label="斜體"><em>I</em></button><button data-c="strike" title="刪除線" aria-label="刪除線"><s>S</s></button><button data-c="code" data-i="src" title="行內程式碼" aria-label="行內程式碼"></button><button data-c="link" data-i="link" title="連結" aria-label="連結"></button><i></i><button data-c="ul" data-i="ul" title="項目清單" aria-label="項目清單"></button><button data-c="ol" data-i="ol" title="編號清單" aria-label="編號清單"></button><button data-c="task" data-i="task" title="待辦清單" aria-label="待辦清單"></button><button data-c="quote" data-i="quote" title="引用" aria-label="引用"></button><i></i><button data-c="math" data-i="math" title="數學公式" aria-label="數學公式"></button><button data-c="table" data-i="table" title="表格" aria-label="表格"></button><button data-c="image" data-i="image" title="圖片" aria-label="圖片"></button><button data-c="pre" data-i="pre" title="程式碼區塊" aria-label="程式碼區塊"></button><button data-c="hr" data-i="hr" title="分隔線" aria-label="分隔線"></button></div>
         <div id="tbl" hidden><button data-c="row">加一列</button><button data-c="col">加一欄</button><button data-c="delrow">刪這列</button><button data-c="delcol">刪這欄</button><button data-c="deltable">刪表格</button></div></div></div>
@@ -72,6 +72,10 @@
   <div class="acts"><button id="brno">取消</button><button id="brgo" class="go">開分支</button></div></dialog>
 <dialog id="sync" class="big"><div class="dh"><h2></h2><button class="x" aria-label="關閉">✕</button></div>
   <div id="sview"><p id="sytext"></p><div id="sydoc" class="prose hdoc"></div><div id="syact"><input id="synote" maxlength="300" placeholder="說明你改了什麼（可以不填）" aria-label="說明"><button id="sygo" class="go"></button></div></div></dialog>
+<dialog id="movebox"><div class="dh"><h2>移到資料夾</h2><button class="x" aria-label="關閉">✕</button></div><div id="mlist"></div>
+  <label for="mnew">或放進新的資料夾</label><div id="mrow"><input id="mnew" maxlength="100" autocomplete="off" placeholder="資料夾名稱"><button id="mgo">建立並移入</button></div></dialog>
+<dialog id="fobox"><h2></h2><label for="foname">名稱</label><input id="foname" maxlength="100" autocomplete="off" placeholder="例如：微積分">
+  <div class="acts"><button id="fodel">刪除資料夾</button><button id="fono">取消</button><button id="fook" class="go"></button></div></dialog>
 <dialog id="trash"><div class="dh"><h2>最近刪除</h2><button class="x" aria-label="關閉">✕</button></div><div id="tlist"></div></dialog>
 <dialog id="clash"><h2>兩邊改到同一段</h2><p></p><div id="cparts"></div>
   <div class="stack"><button data-p="mine" class="go"></button><button data-p="theirs"></button><button data-p="both">兩段都留</button><button data-p="">等一下再決定</button></div></dialog>
