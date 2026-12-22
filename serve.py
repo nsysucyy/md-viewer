@@ -223,6 +223,6 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     init()
-    a = (E("MD_BIND", "192.168.8.200"), int(E("MD_PORT", "8006")))
+    a = (E("MD_BIND", "192.168.8.200"), int(E("MD_PORT", "8007")))
     print("listening on %s:%d" % a, flush=True)
     ThreadingHTTPServer(a, H).serve_forever()

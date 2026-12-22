@@ -21,7 +21,7 @@ node test/ui.js
 
 ## 上線步驟
 
-1. `./deploy.sh`（NUC :8006，`on4g-md.service`）。
+1. `./deploy.sh`（NUC :8007，`on4g-md.service`）。
 2. Cloudflare 加 CNAME `md` → `on4g.org`，橘雲。
 3. 路由器：`md.on4g.org.config` 放到 `/tmp`，跑 `/root/zoraxy_safe_restart.sh /tmp/md.on4g.org.config`。
 4. 確認 `https://md.on4g.org`、SSO 來回、存檔，再加進官網 `/index` 目錄與更新日誌、status 監測、`docs/services.md`。
