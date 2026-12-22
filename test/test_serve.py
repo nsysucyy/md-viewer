@@ -7,7 +7,7 @@ from pathlib import Path
 class SSO(BaseHTTPRequestHandler):
     def do_GET(self):
         t = self.headers.get("Cookie", "").removeprefix("on4g_sso=")
-        b = json.dumps({"authenticated": t in ("amy", "bob", "carol", "dan", "eve", "fay", "fay2", "gus", "hal", "ivy", "joe", "kim"), "username": t, "role": "user"}).encode()
+        b = json.dumps({"authenticated": t in ("amy", "bob", "carol", "dan", "eve", "fay", "fay2", "gus", "hal", "ivy", "joe", "kim", "lee", "mia", "ned"), "username": t, "role": "user"}).encode()
         self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 
     def log_message(self, *a): pass
@@ -164,6 +164,34 @@ class T(unittest.TestCase):
         send("gus", "再來"); self.assertEqual(call("DELETE", u, "gus", {})[0], 200); self.assertEqual(call("DELETE", u, "gus", {})[0], 404); self.assertEqual(len(asks()), 3)
         send("gus", "留著"); call("PUT", p + "/share", "amy", {"on": False}); self.assertEqual(send("bob", "x")[0], 404); self.assertEqual(asks()[0]["author"], "gus"); self.assertFalse(call("PUT", p + "/share", "amy", {"on": True})[1]["edit"])
         call("DELETE", p, "amy", {}); call("DELETE", p.replace("docs", "trash"), "amy", {}); self.assertEqual(st.run("SELECT * FROM asks WHERE doc=?", d["id"]), [])
+
+    def test_branch(self):
+        d, p = self.new("lee", name="公告.md", text="一\n\n二\n\n三\n"); G = lambda q, who="lee": call("GET", q, who)[1]; J = lambda q, who="lee", **k: call("POST", q, who, k)[:2]; txt = lambda q, who="lee": G(q, who)["text"]
+        def put(q, t, who="lee"): g = G(q, who); c, r = call("PUT", q, who, {"name": g["name"], "text": t, "rev": g["rev"], "commit": True})[:2]; self.assertEqual(c, 200); return r
+        c, b = J(p + "/branches", name="公告（分支）.md"); self.assertEqual((c, b["of"]), (201, "公告.md")); q = "/api/docs/" + b["id"]; self.assertEqual(txt(q), txt(p)); self.assertEqual((G(q)["up"]["ahead"], G(q)["up"]["behind"], G(p)["up"]), (False, False, None))
+        self.assertEqual(J(q + "/push", rev=1)[0], 400); r = put(q, "一\n\n二\n\n三B\n"); self.assertTrue(r["up"]["ahead"]); put(p, "一A\n\n二\n\n三\n"); self.assertTrue(G(q)["up"]["behind"])
+        self.assertEqual([(x["name"], x["ahead"]) for x in G(p + "/branches")], [("公告（分支）.md", True)]); v = G(q + "/push"); self.assertEqual((v["before"], v["text"]), ("一A\n\n二\n\n三\n", "一A\n\n二\n\n三B\n")); self.assertEqual(txt(p), "一A\n\n二\n\n三\n")
+        self.assertEqual(J(q + "/push", rev=99)[0], 409); c, r = J(q + "/push", rev=G(q)["rev"]); self.assertEqual((c, r["id"]), (200, d["id"])); self.assertEqual(txt(p), "一A\n\n二\n\n三B\n"); V = G(p + "/versions"); self.assertEqual(V[0]["label"], "合併分支「公告（分支）.md」")
+        a = G(p + "/asks")[0]; self.assertEqual((a["mine"], a["state"], a["seq"], a["merged"]), (True, "merged", V[-1]["seq"], V[0]["seq"])); self.assertEqual((G(p)["asks"], G(p + "/branches")), (0, []))
+        # 合併過之後再改、再拉、再合：不會重複也不會漏
+        self.assertEqual((G(q)["up"]["ahead"], G(q)["up"]["behind"]), (False, True)); self.assertEqual(J(q + "/pull", rev=G(q)["rev"])[0], 200); self.assertEqual(txt(q), txt(p)); self.assertFalse(G(q)["up"]["behind"]); self.assertIn("拉進", G(q + "/versions")[0]["label"])
+        put(q, "一Q\n\n二\n\n三B\n"); put(p, "一P\n\n二\n\n三B\n"); self.assertEqual(G(q + "/pull")["conflicts"], 1); r = J(q + "/push", rev=G(q)["rev"])[1]; self.assertEqual(r["parts"], [{"mine": "一P\n", "theirs": "一Q\n"}]); self.assertEqual(txt(p)[:2], "一P")
+        J(q + "/pull", rev=G(q)["rev"], prefer="mine"); self.assertEqual(txt(q)[:2], "一Q"); self.assertEqual(J(q + "/push", rev=G(q)["rev"])[1]["conflicts"], 0); self.assertEqual(txt(p), "一Q\n\n二\n\n三B\n")
+        self.assertEqual([call(m, q + s, "mia", None if m == "GET" else {"rev": 1, "name": "x"})[0] for m, s in (("GET", "/pull"), ("GET", "/push"), ("POST", "/push"), ("POST", "/branches"), ("GET", "/branches"))], [404] * 5)
+        # 別人從分享連結開分支：只拿得到儲存過的版本，送回來要作者合併
+        k = call("PUT", p + "/share", "lee", {"on": True})[1]["token"]; g = G(p); call("PUT", p, "lee", {"name": "草稿名.md", "text": "草稿", "rev": g["rev"]}); s = f"/api/share/{k}"
+        self.assertEqual(J(s + "/branch", None, name="x")[0], 401); c, m = J(s + "/branch", "mia", name="我的.md"); self.assertEqual((c, m["of"]), (201, "公告.md")); w = "/api/docs/" + m["id"]; self.assertEqual(txt(w, "mia"), "一Q\n\n二\n\n三B\n"); u = G(w, "mia")["up"]; self.assertEqual((u["own"], u["id"], u["edit"], u["behind"]), (False, None, False, False)); self.assertNotIn("lee", json.dumps(u))
+        put(p, "一Q\n\n二\n\n三B\n"); put(w, "一Q\n\n二M\n\n三B\n", "mia"); self.assertEqual(J(w + "/push", "mia", rev=G(w, "mia")["rev"])[0], 403); call("PUT", p + "/share", "lee", {"on": True, "edit": True})
+        self.assertEqual(J(w + "/push", "mia", rev=G(w, "mia")["rev"], note="改二")[0], 200); u = G(w, "mia")["up"]["ask"]; self.assertEqual((u["state"], u["same"]), ("open", True)); self.assertEqual(txt(p), "一Q\n\n二\n\n三B\n")
+        m2 = J(s + "/branch", "mia", name="另一份.md")[1]["id"]; put(f"/api/docs/{m2}", "別的", "mia"); self.assertEqual(J(f"/api/docs/{m2}/push", "mia", rev=2)[0], 409)  # 不會蓋掉前一份
+        put(p, "一Z\n\n二\n\n三B\n"); a = [x for x in G(p + "/asks") if x["state"] == "open"][0]; self.assertEqual((a["author"], a["note"], a["mine"]), ("mia", "改二", False)); self.assertNotIn(m["id"], json.dumps(G(p + "/asks")))
+        put(w, "一Q\n\n二M\n\n三M\n", "mia"); self.assertEqual(J(f"{p}/asks/{a['id']}", at=a["at"], reply="好")[1]["conflicts"], 0); self.assertEqual(txt(p), "一Z\n\n二M\n\n三B\n"); u = G(w, "mia")["up"]; self.assertEqual((u["ask"]["state"], u["ahead"], u["behind"]), ("merged", True, True))
+        self.assertEqual(J(w + "/pull", "mia", rev=G(w, "mia")["rev"])[1]["conflicts"], 0); self.assertEqual(txt(w, "mia"), "一Z\n\n二M\n\n三M\n"); self.assertEqual(J(w + "/push", "mia", rev=G(w, "mia")["rev"])[0], 200); self.assertEqual(G(p)["asks"], 1); self.assertEqual(call("DELETE", w + "/push", "mia", {})[0], 200); self.assertEqual(G(p)["asks"], 0)
+        # 兩個人同時互相送，不會卡住
+        n, x = self.new("mia", text="甲\n"); k2 = call("PUT", x + "/share", "mia", {"on": True, "edit": True})[1]["token"]; y = "/api/docs/" + J(f"/api/share/{k2}/branch", "lee", name="y")[1]["id"]; put(y, "乙\n"); T = [threading.Thread(target=J, args=(a, b), kwargs={"rev": 2 if b == "lee" else G(w, "mia")["rev"]}) for a, b in ((y + "/push", "lee"), (w + "/push", "mia")) * 4]; [t.start() for t in T]; [t.join(8) for t in T]; self.assertFalse(any(t.is_alive() for t in T))
+        # 收回連結：分支留著、拉不到；重開的新連結也不會自動接上
+        call("PUT", p + "/share", "lee", {"on": False}); self.assertEqual((G(w, "mia")["up"]["live"], call("GET", w + "/pull", "mia")[0], J(w + "/push", "mia", rev=1)[0]), (False, 404, 404)); call("PUT", p + "/share", "lee", {"on": True, "edit": True}); self.assertFalse(G(w, "mia")["up"]["live"])
+        call("DELETE", p, "lee", {}); self.assertFalse(G(q)["up"]["live"]); call("POST", p.replace("docs", "trash"), "lee", {}); self.assertTrue(G(q)["up"]["live"]); call("DELETE", p, "lee", {}); call("DELETE", p.replace("docs", "trash"), "lee", {}); self.assertIsNone(G(q)["up"]); self.assertEqual(st.run("SELECT 1 FROM docs WHERE up=? OR (up IS NULL AND up_text IS NOT NULL)", d["id"]), []); self.assertTrue(txt(w, "mia"))
 
     def test_notify(self):
         import notify

@@ -11,6 +11,9 @@
   - `versions` 表記著每一版的 blob，repo 隨時能重建；「永久刪除」就是拿掉那份文件的紀錄後整個重建，舊內容不會留在 git 裡。但 `deploy.sh` 換版前的備份（NUC `/root/on4g-md-backup`）裡還會有，直到輪替掉。
   - 修改建議（像 merge request，`asks` 表）：連結要另外開放才有，提的人要登入；每人每份同時一個，再送就是更新。作者按合併才會動到文件，用三方合併，合併前後各記一版。處理完就清掉建議的內容，只留結果和回覆。文件作者的帳號名稱不會告訴對方。
   - 版本紀錄左邊是分支圖（`app.js` 的 `hlist`／`graph`）：綠色主線是每一版，別人的修改從當時那一版（`asks.seq`）岔出去，合併後接回 `asks.merged` 那一版。
+  - 分支（`docs.up*` 欄位）：分支就是「我的文件」裡的一份，記著原文是誰、上次對齊時的內容（`up_text`，三方合併的底）。拉最新＝原文合進分支；合併回去＝自己的直接合、別人的走 `asks`。合併後底改成「送出去的那份」，所以可以反覆拉、反覆合。
+    - 從分享連結開的分支只認當初那個連結（`up_token`）：收回或過期就拉不到、也送不回去，重開新連結不會自動接上。分支本身留著。
+    - 送給別人時不能拿著自己的鎖去等對方的鎖（兩人互送會卡死，`test_branch` 有測）。
   - `notify.py`＋`on4g-md-notify.timer`：有人對 `MD_NOTIFY_OWNER` 的文件提修改時，5 分鐘內寄一封信（合併多個；同一個建議一小時內再改不重寄）。網站只把文字寫進 `outbox/`，密碼和收件人在 root 那邊讀 `/etc/on4g-health.env`。
   - `backup.py`＋`on4g-md-backup.timer`：每天 04:43 把一個帳號的 repo 推到私人 GitHub repo（帳號和 repo 名寫在 NUC `/etc/on4g-md-backup.env`，金鑰 `/etc/on4g-md-backup.key` 是只能寫那個 repo 的 deploy key）。repo 變公開就不推；歷史對不上時，只有永久刪除後（`rebuilt` 標記）才會蓋掉遠端。還原：clone 下來就是一份份 .md。
   - 分享連結 `/s/<token>` 預設沒有；只給最後一版，不給草稿、歷史、帳號名稱；刪除文件就失效，救回來也不會自動恢復。
@@ -32,6 +35,7 @@ node test/ui.js
 node test/editor.js 任何真實的.md
 node test/cloud.js
 node test/asks.js
+node test/branch.js
 ```
 
 ## 上線步驟

@@ -64,7 +64,9 @@ class Store:
         c.execute("""CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL,
                      text TEXT NOT NULL, rev INTEGER NOT NULL, updated INTEGER NOT NULL)""")
         have = {r["name"] for r in c.execute("PRAGMA table_info(docs)")}
-        for col in ("path TEXT", "deleted INTEGER", "share TEXT", "share_until INTEGER", "head TEXT", "pos INTEGER", "share_edit INTEGER"):  # head＝最後一版的 blob
+        for col in ("path TEXT", "deleted INTEGER", "share TEXT", "share_until INTEGER", "head TEXT", "pos INTEGER", "share_edit INTEGER",
+                    # 分支：up＝原文、up_token＝從哪個分享連結開的（自己的文件是 NULL）、up_text／up_seq＝上次和原文對齊時的內容與版本（三方合併的底）
+                    "up TEXT", "up_token TEXT", "up_name TEXT", "up_seq INTEGER", "up_text TEXT"):  # head＝最後一版的 blob
             if col.split()[0] not in have:
                 c.execute("ALTER TABLE docs ADD COLUMN " + col)
         # 我的文件的順序：pos 小的在上面。舊資料照最近更新排一次，之後只有使用者自己拖才會動
@@ -80,9 +82,9 @@ class Store:
         c.execute("""CREATE TABLE IF NOT EXISTS asks(id INTEGER PRIMARY KEY AUTOINCREMENT, doc TEXT NOT NULL, author TEXT NOT NULL, seq INTEGER NOT NULL,
                      base TEXT NOT NULL, text TEXT NOT NULL, note TEXT NOT NULL, state TEXT NOT NULL, reply TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL)""")
         have = {r["name"] for r in c.execute("PRAGMA table_info(asks)")}
-        for col in ("told", "merged"):  # told＝上次留通知的時間；merged＝合併成哪一版
-            if col not in have:
-                c.execute(f"ALTER TABLE asks ADD COLUMN {col} INTEGER")
+        for col in ("told INTEGER", "merged INTEGER", "branch TEXT"):  # told＝上次留通知的時間；merged＝合併成哪一版；branch＝從哪個分支送來的
+            if col.split()[0] not in have:
+                c.execute("ALTER TABLE asks ADD COLUMN " + col)
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS asks_open ON asks(doc, author) WHERE state='open'")
         for d in self.repos.glob("*.old"):  # 重建到一半被中斷：新的還沒就位就換回舊的
             d.with_suffix(".git").exists() or d.rename(d.with_suffix(".git"))
@@ -203,6 +205,8 @@ class Store:
     def info(r, text=False):
         o = {"id": r["id"], "name": r["name"], "rev": r["rev"], "updated": r["updated"], "saved": r["head"] == blob_id(r["text"].encode()),
              "shared": bool(r["share"]) and (not r["share_until"] or r["share_until"] > time.time())}
+        if r["up"]:
+            o["of"] = r["up_name"]
         if text:
             o["text"] = r["text"]
         return o
@@ -291,6 +295,8 @@ class Store:
             self.get(user, did, True)
             self.run("DELETE FROM versions WHERE doc=? AND owner=?", did, user)
             self.run("DELETE FROM asks WHERE doc=?", did)
+            self.run("UPDATE asks SET branch=NULL WHERE branch=?", did)
+            self.run("UPDATE docs SET up=NULL, up_token=NULL, up_name=NULL, up_seq=NULL, up_text=NULL WHERE up=?", did)  # 分支留著，但不再記得原文的內容
             self.rebuild(user)
             self.run("DELETE FROM docs WHERE id=? AND owner=?", did, user)
             self.run("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -348,9 +354,10 @@ class Store:
     def my_asks(self, user, token):
         r, _ = self.by_token(token)
         l = self.run("SELECT * FROM asks WHERE doc=? AND author=? ORDER BY id DESC LIMIT 5", r["id"], user)
-        return {"own": r["owner"] == user, "asks": [{k: a[k] for k in ("state", "note", "reply", "at", *(("text", "seq") if a["state"] == "open" else ()))} for a in l]}
+        return {"own": r["owner"] == user, "asks": [{k: a[k] for k in ("state", "note", "reply", "at", *(("text", "seq") if a["state"] == "open" else ()))} for a in l if r["owner"] != user]}
 
-    def ask(self, user, token, seq, text, note):
+    def ask(self, user, token, seq, text, note, base=None, branch=None):
+        """branch：從自己的分支送來的，底是分支上次和原文對齊時的內容，不一定剛好是某一版。"""
         r, _ = self.by_token(token)
         with self.lock(r["owner"]):
             r, _ = self.by_token(token)
@@ -361,12 +368,15 @@ class Store:
             v = type(seq) is int and self.one("SELECT blob FROM versions WHERE doc=? AND seq=? AND blob<>''", r["id"], seq)
             if not v:
                 raise Err(400, "原本的版本已經不在了，請重新整理再改一次")
-            base = self.read(r["owner"], v["blob"])
+            base = self.read(r["owner"], v["blob"]) if base is None else base
             if base == text:
                 raise Err(400, "內容沒有任何修改")
+            old = self.one("SELECT branch FROM asks WHERE doc=? AND author=? AND state='open'", r["id"], user)
+            if branch and old and old["branch"] != branch:
+                raise Err(409, "你另外有一份修改正在等作者看。先到分享連結撤回那一份，或等作者處理完再送")
             now = int(time.time())
-            if not self.run("UPDATE asks SET seq=?, base=?, text=?, note=?, at=? WHERE doc=? AND author=? AND state='open'", seq, base, text, note, now, r["id"], user):
-                if not self.run("INSERT INTO asks(doc,author,seq,base,text,note,state,at) SELECT ?,?,?,?,?,?,'open',? WHERE (SELECT COUNT(*) FROM asks WHERE doc=? AND state='open')<?", r["id"], user, seq, base, text, note, now, r["id"], MAX_ASKS):
+            if not self.run("UPDATE asks SET branch=?, seq=?, base=?, text=?, note=?, at=? WHERE doc=? AND author=? AND state='open'", branch, seq, base, text, note, now, r["id"], user):
+                if not self.run("INSERT INTO asks(branch,doc,author,seq,base,text,note,state,at) SELECT ?,?,?,?,?,?,?,'open',? WHERE (SELECT COUNT(*) FROM asks WHERE doc=? AND state='open')<?", branch, r["id"], user, seq, base, text, note, now, r["id"], MAX_ASKS):
                     raise Err(409, "這份文件的建議太多了，等作者處理完再送")
             if r["owner"] == self.notify:
                 try:
@@ -400,7 +410,7 @@ class Store:
 
     def asks(self, user, did):
         self.get(user, did)
-        return [dict(a) for a in self.run("SELECT id,author,note,state,reply,at,seq,merged FROM asks WHERE doc=? AND state<>'withdrawn' ORDER BY state<>'open', id DESC LIMIT 200", did)]
+        return [dict(a) | {"mine": a["author"] == user} for a in self.run("SELECT id,author,note,state,reply,at,seq,merged FROM asks WHERE doc=? AND state<>'withdrawn' ORDER BY state<>'open', id DESC LIMIT 200", did)]
 
     def open_ask(self, user, did, aid):
         r = self.get(user, did)
@@ -434,8 +444,141 @@ class Store:
             self.run("UPDATE docs SET text=?, rev=rev+1, updated=? WHERE id=?", m["text"], int(time.time()), did)
             self.version(user, did, f"合併 {a['author'][:40]} 的建議")
             self.end_ask(aid, "merged", reply)
-            self.run("UPDATE asks SET merged=(SELECT MAX(seq) FROM versions WHERE doc=?) WHERE id=?", did, aid)
+            top = self.top(did)
+            self.run("UPDATE asks SET merged=? WHERE id=?", top, aid)
+            if a["branch"]:  # 對方的分支：送來的內容已經在原文裡，下次就從這裡比
+                self.run("UPDATE docs SET up_text=?, up_seq=? WHERE id=? AND up=?", a["text"], top, a["branch"], did)
             return {"conflicts": 0}
+
+    # ───── 分支 ─────
+    def top(self, did):
+        return self.one("SELECT MAX(seq) n FROM versions WHERE doc=? AND blob<>''", did)["n"]
+
+    def branch(self, user, name, did=None, token=None):
+        """從自己的文件或分享連結開一份分支，放進我的文件。"""
+        if token:
+            p, v = self.by_token(token)
+            if p["owner"] == user:
+                did, token = p["id"], None
+            else:  # 只能拿最後儲存的版本，草稿和草稿的檔名都不能給
+                src, text, seq = v["name"], self.read(p["owner"], v["blob"]), v["seq"]
+        if did:
+            with self.lock(user):
+                self.version(user, did)
+                p = self.get(user, did)
+                src, text, seq = p["name"], p["text"], self.top(did)
+        n = self.save(user, None, name, text, None, True, f"從「{src[:40]}」開分支")
+        self.run("UPDATE docs SET up=?, up_token=?, up_name=?, up_seq=?, up_text=? WHERE id=?", p["id"], token, src, seq, text, n["id"])
+        return n | {"of": src}
+
+    def source(self, r):
+        """分支的原文現在長怎樣；刪掉、連結收回或過期就是 None。"""
+        p = r["up"] and self.one("SELECT * FROM docs WHERE id=? AND deleted IS NULL", r["up"])
+        if not p:
+            return None
+        if not r["up_token"]:
+            return {"doc": p, "name": p["name"], "blob": blob_id(p["text"].encode())} if p["owner"] == r["owner"] else None
+        if p["share"] != r["up_token"] or not self.live(p):
+            return None
+        v = self.one("SELECT seq,name,blob FROM versions WHERE doc=? AND blob<>'' ORDER BY seq DESC LIMIT 1", p["id"])
+        return v and {"doc": p, "name": v["name"], "blob": v["blob"], "seq": v["seq"]}
+
+    def up(self, user, did):
+        """給畫面用：原文有沒有更新、分支有沒有還沒送回去的修改。"""
+        r = self.get(user, did)
+        if not r["up"]:
+            return None
+        s, base, own = self.source(r), blob_id(r["up_text"].encode()), not r["up_token"]
+        a = None if own else self.one("SELECT state,reply,note,text FROM asks WHERE branch=? AND author=? AND state<>'withdrawn' ORDER BY id DESC LIMIT 1", did, user)
+        return {"name": s["name"] if s else r["up_name"], "own": own, "live": bool(s), "id": r["up"] if own and s else None, "edit": own or bool(s and s["doc"]["share_edit"]),
+                "behind": bool(s) and s["blob"] != base, "ahead": r["text"] != r["up_text"],
+                "ask": a and {"state": a["state"], "reply": a["reply"], "note": a["note"], "same": a["text"] == r["text"]}}
+
+    def need_source(self, r):
+        s = self.source(r)
+        if not s:
+            raise Err(404, "原文已經刪除或停止分享了")
+        return s
+
+    def fits(self, text):
+        if len(text.encode()) > 2_000_000:
+            raise Err(413, "合併後超過 2 MB，存不下")
+
+    def pull(self, user, did, rev=None, prefer=None, look=False):
+        """把原文的新內容合進分支。look＝只看會變怎樣。"""
+        with self.lock(user):
+            r = self.get(user, did)
+            s = self.need_source(r)
+            p = s["doc"]
+            if r["up_token"]:
+                text, seq = self.read(p["owner"], s["blob"]), s["seq"]
+            else:
+                if not look:
+                    self.version(user, p["id"])
+                text, seq = p["text"], self.top(p["id"])
+            m = self.three(r["text"], r["up_text"], text, prefer)
+            if look:
+                return {"conflicts": m["conflicts"], "before": r["up_text"] if m["conflicts"] else r["text"], "text": text if m["conflicts"] else m["text"]}
+            if r["rev"] != rev:
+                raise Err(409, "這個分支在別的地方改過了，請再看一次", conflict=True)
+            if m["conflicts"]:
+                return m
+            self.fits(m["text"])
+            if m["text"] != r["text"]:
+                self.version(user, did)
+                self.run("UPDATE docs SET text=?, rev=rev+1, updated=? WHERE id=?", m["text"], int(time.time()), did)
+                self.version(user, did, f"拉進「{s['name'][:40]}」的更新")
+            self.run("UPDATE docs SET up_text=?, up_seq=?, up_name=? WHERE id=?", text, seq, s["name"], did)
+            return {"conflicts": 0}
+
+    def push(self, user, did, rev=None, prefer=None, note="", look=False):
+        """把分支送回原文：自己的直接合併，別人的變成修改建議。"""
+        r = self.get(user, did)
+        s = self.need_source(r)
+        if r["text"] == r["up_text"]:
+            raise Err(400, "分支沒有新的修改")
+        if not look and r["rev"] != rev:
+            raise Err(409, "這個分支在別的地方改過了，請再看一次", conflict=True)
+        if r["up_token"]:  # 不能拿著自己的鎖去等作者的鎖，兩個人互送會卡死
+            if look:
+                return {"conflicts": 0, "before": r["up_text"], "text": r["text"]}
+            self.version(user, did)
+            self.ask(user, r["up_token"], r["up_seq"], r["text"], note, r["up_text"], did)
+            return {"conflicts": 0}
+        with self.lock(user):
+            r = self.get(user, did)
+            p = self.need_source(r)["doc"]
+            m = self.three(p["text"], r["up_text"], r["text"], prefer)
+            if look:
+                return {"conflicts": m["conflicts"], "before": r["up_text"] if m["conflicts"] else p["text"], "text": r["text"] if m["conflicts"] else m["text"]}
+            if r["rev"] != rev:
+                raise Err(409, "這個分支在別的地方改過了，請再看一次", conflict=True)
+            if m["conflicts"]:
+                return m
+            self.fits(m["text"])
+            now = int(time.time())
+            self.version(user, did)
+            self.version(user, p["id"])  # 先記住合併前的樣子
+            self.run("UPDATE docs SET text=?, rev=rev+1, updated=? WHERE id=?", m["text"], now, p["id"])
+            self.version(user, p["id"], f"合併分支「{r['name'][:40]}」")
+            top = self.top(p["id"])
+            self.run("INSERT INTO asks(doc,author,seq,base,text,note,state,at,merged,branch) VALUES(?,?,?,'','',?,'merged',?,?,?)", p["id"], user, r["up_seq"], r["name"], now, top, did)
+            self.run("UPDATE docs SET up_text=?, up_seq=?, up_name=? WHERE id=?", r["text"], top, p["name"], did)
+            return {"conflicts": 0, "id": p["id"]}
+
+    def unpush(self, user, did):
+        self.get(user, did)
+        a = self.one("SELECT id FROM asks WHERE branch=? AND author=? AND state='open'", did, user)
+        if not a:
+            raise Err(404, "這個建議已經處理完了")
+        self.end_ask(a["id"], "withdrawn")
+
+    def branches(self, user, did):
+        """分支圖用：自己開著、還有東西沒合併（或還沒合併過）的分支。"""
+        self.get(user, did)
+        return [{"id": r["id"], "name": r["name"], "seq": r["up_seq"], "at": r["updated"], "ahead": bool(r["ahead"])} for r in self.run(
+            """SELECT id,name,up_seq,updated,text<>up_text ahead FROM docs WHERE up=? AND owner=? AND up_token IS NULL AND deleted IS NULL
+               AND (text<>up_text OR NOT EXISTS(SELECT 1 FROM asks WHERE branch=docs.id)) ORDER BY updated DESC LIMIT 50""", did, user)]
 
     # ───── 背景：停筆 10 分鐘的草稿記成一版 ─────
     def sweep(self, now=None):

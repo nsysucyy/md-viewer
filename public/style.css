@@ -141,7 +141,7 @@ dialog.big[open]{display:flex;flex-direction:column}
 .hb{flex:1;min-height:0;display:grid;grid-template:minmax(0,1fr)/270px minmax(0,1fr);gap:20px}
 .hlist{overflow-y:auto;padding-bottom:20px}.hlist button{width:100%;display:block;text-align:left;padding:9px 12px;line-height:1.4;white-space:normal;overflow-wrap:anywhere}
 #hlist{position:relative}.graph{position:absolute;left:0;top:0;width:auto;height:auto;pointer-events:none}.graph .l{fill:none;stroke:var(--green);stroke-width:2.5}.graph .d{fill:var(--paper);stroke:var(--green);stroke-width:2.5}.graph .now{fill:var(--green)}
-.graph .merged{stroke:var(--t)}.graph .open{stroke:var(--red)}.graph .closed{stroke:var(--dim)}.graph .l.closed,.graph .l.open{stroke-dasharray:4 4}.graph .d.merged{fill:var(--t)}.graph .d.open{fill:var(--red)}
+.graph .merged,.graph .branch{stroke:var(--t)}.graph .open{stroke:var(--red)}.graph .closed{stroke:var(--dim)}.graph .l.closed,.graph .l.open{stroke-dasharray:4 4}.graph .d.merged{fill:var(--t)}.graph .d.open{fill:var(--red)}
 .hlist .ask{color:var(--dim)}.hlist .ask.open{color:var(--red);font-weight:700}
 .hlist button:hover{background:var(--tint)}.hlist .on{background:var(--tint);font-weight:700}.hlist .named{color:var(--green);font-weight:700}.hlist small{display:block;font-size:13px;font-weight:400;color:var(--dim)}
 .hview{display:flex;flex-direction:column;gap:10px}.hview.none{visibility:hidden}.hback{display:none}
@@ -156,8 +156,8 @@ dialog.big[open]{display:flex;flex-direction:column}
 #note{max-width:900px;margin:0 auto 10px;padding:10px 10px 10px 16px;background:var(--paper);border:1px solid var(--grid);border-left:4px solid var(--green);border-radius:4px;display:flex;align-items:center;gap:10px}#note p{margin:0 auto 0 0;font-size:15px;overflow-wrap:anywhere}#note div{display:flex;flex:none}#note button{color:var(--green);font-weight:700;padding:0 10px}
 .check{display:flex!important;align-items:center;gap:12px;margin:16px 0 4px!important;color:var(--ink)!important;font-size:16px!important}.check input{width:22px;height:22px;flex:none;accent-color:var(--green)}.check small{display:block;font-size:14px;color:var(--dim)}
 #ainfo{margin:0;color:var(--ink);overflow-wrap:anywhere}#ainfo b{font-family:var(--serif);font-size:18px}#ainfo .warn{color:var(--red)}
-#aact{display:flex;gap:8px;padding:0 0 16px}#aact div{display:flex;gap:4px;flex:none}#areply,#snotein{width:100%;min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--paper);padding:9px 12px;font-size:16px}#ano{color:var(--red)}
-#aview .hdoc{border-bottom:1px solid var(--line)}
+#aact{display:flex;gap:8px;padding:0 0 16px}#aact div{display:flex;gap:4px;flex:none}#areply,#snotein,#brname,#synote{width:100%;min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--paper);padding:9px 12px;font-size:16px}#ano{color:var(--red)}
+#aview .hdoc,#sync .hdoc{border-bottom:1px solid var(--line)}#sview{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}#sytext{margin:0;color:var(--dim)}#sytext .warn{color:var(--red);display:block}#syact{display:flex;gap:8px;justify-content:flex-end;padding:0 0 16px}#syact button{flex:none}
 #sharebox #sasks{color:var(--green);margin-right:auto;padding-left:0}
 #surl{display:flex;gap:8px;margin:14px 0}#slink{flex:1;font-size:15px}#sharebox #soff,.bad{color:var(--red)}#sharebox label{margin-top:14px;margin-bottom:6px}
 .trow{display:flex;align-items:center;border-top:1px solid var(--line);padding:4px 0}.trow span{margin-right:auto;overflow-wrap:anywhere;padding-right:8px}.trow button{padding:0 10px;color:var(--green)}.trow .bad{color:var(--red)}

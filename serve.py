@@ -182,15 +182,18 @@ class H(BaseHTTPRequestHandler):
             elif cmd != "GET":
                 raise Err(405, "不支援")
             return self.js(store.my_asks(user, m[1]))
-        m = re.fullmatch(r"/api/(docs|trash)(?:/([\w-]{16})(?:/(versions|merge|share|asks)(?:/(\d{1,12}))?)?)?", path)
+        m = re.fullmatch(r"/api/share/([\w-]{24})/branch", path)
+        if m and cmd == "POST":
+            return self.js(store.branch(user, self.doc({"name": j.get("name"), "text": ""})[0], token=m[1]), 201)
+        m = re.fullmatch(r"/api/(docs|trash)(?:/([\w-]{16})(?:/(versions|merge|share|asks|branches|pull|push)(?:/(\d{1,12}))?)?)?", path)
         if not m:
             raise Err(404, "找不到")
         did, sub, seq = m[2], m[3], int(m[4] or 0)
         match (m[1], bool(did), sub, bool(seq), cmd):
             case ("docs", False, None, False, "GET"): self.js(store.list(user))
             case ("docs", False, None, False, "POST"): self.js(store.save(user, None, *self.doc(j), None, j.get("commit") is True), 201)
-            case ("docs", True, None, False, "GET"): self.js(store.info(store.get(user, did), True) | {"asks": store.count_asks(did)})
-            case ("docs", True, None, False, "PUT"): self.js(store.save(user, did, *self.doc(j), j.get("rev"), j.get("commit") is True, self.label(j)))
+            case ("docs", True, None, False, "GET"): self.js(store.info(store.get(user, did), True) | {"asks": store.count_asks(did), "up": store.up(user, did)})
+            case ("docs", True, None, False, "PUT"): self.js(store.save(user, did, *self.doc(j), j.get("rev"), j.get("commit") is True, self.label(j)) | {"up": store.up(user, did)})
             case ("docs", True, None, False, "DELETE"): store.trash(user, did); self.js({"ok": True})
             case ("docs", True, "versions", False, "GET"): self.js(store.versions(user, did))
             case ("docs", True, "versions", True, "GET"): self.js(store.version_text(user, did, seq))
@@ -212,6 +215,15 @@ class H(BaseHTTPRequestHandler):
                 if j.get("prefer") not in (None, "mine", "theirs", "both"):
                     raise Err(400, "格式不對")
                 self.js(store.merge_ask(user, did, seq, j.get("at"), j.get("prefer"), self.label(j, "reply", 300)))
+            case ("docs", True, "branches", False, "GET"): self.js(store.branches(user, did))
+            case ("docs", True, "branches", False, "POST"): self.js(store.branch(user, self.doc({"name": j.get("name"), "text": ""})[0], did), 201)
+            case ("docs", True, "pull", False, "GET"): self.js(store.pull(user, did, look=True))
+            case ("docs", True, "push", False, "GET"): self.js(store.push(user, did, look=True))
+            case ("docs", True, "push", False, "DELETE"): store.unpush(user, did); self.js({"ok": True})
+            case ("docs", True, "pull" | "push", False, "POST"):
+                if j.get("prefer") not in (None, "mine", "theirs", "both"):
+                    raise Err(400, "格式不對")
+                self.js(store.pull(user, did, j.get("rev"), j.get("prefer")) if sub == "pull" else store.push(user, did, j.get("rev"), j.get("prefer"), self.label(j, "note", 300)))
             case ("trash", False, None, False, "GET"): self.js(store.list(user, True))
             case ("trash", True, None, False, "POST"): self.js(store.restore(user, did))
             case ("trash", True, None, False, "DELETE"): store.purge(user, did); self.js({"ok": True})
