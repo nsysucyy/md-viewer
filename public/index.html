@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Markdown 瀏覽器</title>
+<meta name="description" content="貼上 Markdown 原始碼或打開 .md 檔，直接看排版好的文件。登入後可以編輯並存在自己的帳號。">
+<link rel="icon" href="icon.svg">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@600&display=swap">
+<link rel="stylesheet" href="style.css?v={v}">
+</head>
+<body>
+<header>
+  <h1>Markdown 瀏覽器</h1>
+  <button id="menu" aria-expanded="false" aria-controls="nav">清單</button>
+  <button id="bpaste">貼上</button>
+  <button id="bdir">資料夾</button>
+  <button id="bfile">開啟檔案</button>
+  <button id="login" hidden>登入</button><span id="who" hidden></span>
+  <input id="ffile" type="file" multiple hidden><input id="fdir" type="file" webkitdirectory multiple hidden>
+</header>
+<aside id="nav">
+  <input id="q" type="search" placeholder="搜尋所有檔案" aria-label="搜尋所有檔案" autocomplete="off">
+  <div id="hits" hidden><span></span><button id="prev">上一個</button><button id="next">下一個</button></div>
+  <div id="cloudbox" hidden><h2>我的文件</h2><div id="cloud"></div></div>
+  <div id="localbox"><h2>這個分頁<button id="clear">全部移除</button></h2><div id="files"></div></div>
+  <h2 id="tochead">大綱</h2><div id="toc"></div>
+</aside>
+<div id="shade"></div>
+<main tabindex="-1">
+  <section id="start">
+    <h2>貼上 Markdown 原始碼</h2>
+    <textarea id="text" aria-label="Markdown 原始碼" placeholder="# 貼在這裡，馬上排版" spellcheck="false" autofocus></textarea>
+    <div class="acts"><button id="help">看範例</button><button id="ok" class="go">看排版</button></div>
+    <p>也可以按上面的「開啟檔案」選 .md，電腦上能直接拖進來。沒登入時內容只留在這個分頁，關掉就清掉。</p>
+  </section>
+  <div id="doc" hidden>
+    <div class="bar"><span id="path"></span><input id="name" aria-label="檔名" hidden>
+      <button id="small" aria-label="縮小文字">A−</button><button id="big" aria-label="放大文字">A＋</button><button id="src" aria-pressed="false">原始碼</button><button id="copy">複製</button>
+      <button id="view" hidden>預覽</button><button id="done" hidden>完成</button><button id="edit" class="go">編輯</button><button id="save" class="go" hidden>儲存</button></div>
+    <div id="pair"><textarea id="ed" aria-label="編輯原始碼" spellcheck="false" hidden></textarea><article></article></div>
+  </div>
+</main>
+<div id="say" role="status" hidden></div>
+<script src="vendor/marked.js?v={v}"></script>
+<script src="vendor/purify.js?v={v}"></script>
+<script src="vendor/highlight.js?v={v}"></script>
+<script src="app.js?v={v}"></script>
+</body>
+</html>
