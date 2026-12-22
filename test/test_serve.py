@@ -7,7 +7,7 @@ from pathlib import Path
 class SSO(BaseHTTPRequestHandler):
     def do_GET(self):
         t = self.headers.get("Cookie", "").removeprefix("on4g_sso=")
-        b = json.dumps({"authenticated": t in ("amy", "bob", "carol", "dan", "eve", "fay", "fay2", "gus", "hal", "ivy", "joe", "kim", "lee", "mia", "ned", "oli"), "username": t, "role": "user"}).encode()
+        b = json.dumps({"authenticated": t in ("amy", "bob", "carol", "dan", "eve", "fay", "fay2", "gus", "hal", "ivy", "joe", "kim", "lee", "mia", "ned", "oli", "pam"), "username": t, "role": "user"}).encode()
         self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 
     def log_message(self, *a): pass
@@ -185,6 +185,12 @@ class T(unittest.TestCase):
         call("DELETE", w.replace("docs", "trash"), "oli", {}); before = tree(); self.assertEqual(before, ["分支.md", "筆記.md", "雜.md_/改名.md"]); self.assertEqual(st.version_text("oli", a["id"], G(p + "/versions")[0]["seq"])["text"], "甲\n")  # 重建過的 repo 也對
         call("DELETE", q, "oli", {}); call("DELETE", F, "oli", {"name": "雜.md"}); call("POST", q.replace("docs", "trash"), "oli", {}); self.assertEqual(G(q)["folder"], ""); mv(p, "新的/一層"); call("DELETE", p, "oli", {}); call("POST", p.replace("docs", "trash"), "oli", {}); self.assertIn("新的/一層/筆記.md", tree())
         self.assertEqual(st.free_path("oli", "x", "a.md", "../.git/x"), "未命名/git/x/a.md")
+
+    def test_search(self):
+        S = lambda q, who="pam": call("POST", "/api/search", who, {"q": q}); a, p = self.new("pam", text="# 標題\n\n- 這一行很前面有很多很多很多很多很多很多的字然後才是 Fourier 轉換，後面還有\n\nfourier\n"); b, _ = self.new("pam", text="別的\n"); self.new("ned", text="fourier 是別人的\n")
+        r = S("FOURIER")[1]; self.assertEqual(list(r), [a["id"]]); self.assertEqual(r[a["id"]]["n"], 2); self.assertTrue(r[a["id"]]["s"].startswith("…") and r[a["id"]]["s"].endswith("Fourier 轉換，後面還有"), r)
+        self.assertEqual(S("標題")[1][a["id"]]["s"], "# 標題"); self.assertEqual([S("沒有這個")[1], S("  ")[1], S("%")[1]], [{}, {}, {}]); self.assertEqual([S("x", None)[0], S(3)[0], call("GET", "/api/search?q=x", "pam")[0]], [401, 400, 404])
+        call("PUT", p, "pam", {"name": "a", "text": "草稿也找得到", "rev": 1}); self.assertEqual(list(S("草稿")[1]), [a["id"]]); call("DELETE", p, "pam", {}); self.assertEqual(S("草稿")[1], {})
 
     def test_branch(self):
         d, p = self.new("lee", name="公告.md", text="一\n\n二\n\n三\n"); G = lambda q, who="lee": call("GET", q, who)[1]; J = lambda q, who="lee", **k: call("POST", q, who, k)[:2]; txt = lambda q, who="lee": G(q, who)["text"]

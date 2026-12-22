@@ -39,7 +39,7 @@ const SAMPLE = {path: '使用說明.md', text: `# 使用說明
 | 想做的事 | 怎麼做 |
 |---|---|
 | 跳到某一節 | 點清單裡的「大綱」 |
-| 找一個詞 | 用搜尋框，會找所有打開的檔案 |
+| 找一個詞 | 用搜尋框，會找所有打開的檔案，登入後連「我的文件」一起找 |
 | 看原始碼 | 按「原始碼」 |
 | 字太小 | 按「A＋」 |
 
@@ -153,7 +153,7 @@ function jump(id) {
 async function open(key) {
   let f = [...files, ...cloud].find(x => keyOf(x) === key); if (!f) return;
   if (f.id && !f.dirty) try { await fresh(f); } catch (e) { if (f.text == null) return say(e.message); }
-  cur = key; raw = editing = false; if (f.folder) opened.add(f.folder); render(); main.scrollTop = 0; save();
+  cur = key; raw = editing = false; if (f.folder) opened.add(f.folder); render(); main.scrollTop = 0; if (query() && marks.length) step(0); save();
 }
 art.onclick = e => {
   const a = e.target.closest('a[href]'); if (!a) return;
@@ -169,6 +169,19 @@ art.onclick = e => {
 };
 
 const count = (t, q) => t.toLowerCase().split(q).length - 1, query = () => $('#q').value.trim().toLowerCase();
+// 還沒打開過的文件內容在伺服器上，由伺服器找；打開過的用手上這份（可能有還沒存的修改）
+let far = {q: '', map: {}}, asked = '';
+const seek = (f, q) => { const names = count(full(f), q), r = f.text != null ? {n: count(f.text, q), s: snip(f.text, q)} : far.q === q && far.map[f.id] || {n: 0, s: ''}; return {n: r.n + names, s: r.s}; };
+function snip(t, q) { const i = t.toLowerCase().indexOf(q); if (i < 0) return ''; const a = Math.max(t.lastIndexOf('\n', i - 1) + 1, i - 14); return (a && t[a - 1] !== '\n' ? '…' : '') + t.slice(a, i + q.length + 60).split('\n')[0]; }
+function quote(s, q) { // 找到的那一句，拿掉行首的記號，把字標出來
+  const b = el('small', 'snip'), t = s.replace(/^\s*(#{1,6}\s+|[-*+>]\s+(\[[ x]\]\s+)?|\d+[.)]\s+|\|\s*)/i, ''), u = t.toLowerCase().includes(q) ? t : s, i = u.toLowerCase().indexOf(q);
+  if (i < 0) b.textContent = u; else b.append(u.slice(0, i), el('mark', '', u.slice(i, i + q.length)), u.slice(i + q.length)); return b;
+}
+async function seekFar() {
+  const q = asked = query(); if (!q || !me || shared || far.q === q && !far.bad) return;
+  let next; try { next = {q, map: await api('POST', '', {q}, '/api/search')}; } catch { next = {q, map: {}, bad: true}; }
+  if (asked === q) { far = next; list(); }
+}
 let drag = null, folders = [], opened = new Set(); // 資料夾預設收合，打開過的記在這個分頁
 const full = f => f.folder ? f.folder + '/' + f.path : f.path;
 // 拖把手調順序；鍵盤用上下鍵。文件拖過資料夾標題就換資料夾，資料夾只和資料夾換
@@ -210,15 +223,15 @@ function list() {
   if (drag) return;
   const q = query();
   for (const [box, all, mine] of [[$('#files'), files], [$('#cloud'), cloud, true]]) {
-    box.replaceChildren(); const hit = f => !q || count(f.text || '', q) + count(full(f), q), dirs = mine ? [...new Set([...folders, ...cloud.map(f => f.folder || '')])].filter(Boolean) : [];
-    for (const g of [...dirs, '']) { const inside = all.filter(f => !mine || (f.folder || '') === g); if (dirs.length && (!q || inside.some(hit))) box.append(head(g, inside.length, q)); if (g && !q && !opened.has(g)) continue;
+    box.replaceChildren(); const got = new Map(q ? all.map(f => [f, seek(f, q)]) : []), hit = f => !q || got.get(f).n, dirs = mine ? [...new Set([...folders, ...cloud.map(f => f.folder || '')])].filter(Boolean) : [];
+    for (const g of [...dirs, '']) { const inside = all.filter(f => !mine || (f.folder || '') === g); if (dirs.length && (!q || inside.some(hit))) box.append(head(g, inside.filter(hit).length, q)); if (g && !q && !opened.has(g)) continue;
     for (const f of inside) {
-      const n = q ? count(f.text || '', q) + count(full(f), q) : 0; if (q && !n) continue;
+      const {n, s} = got.get(f) || {}; if (q && !n) continue;
       const on = keyOf(f) === cur, row = el('div', 'file' + (on ? ' on' : '')), b = el('button', 'open', f.path.split('/').pop()), d = el('button', 'del', '✕');
       const sub = [f.path.split('/').slice(0, -1).join('/'), f.dirty ? '未儲存' : mine && !f.saved && '草稿', mine && f.asks > 0 && f.asks + ' 個修改建議', mine && f.of && '「' + f.of.replace(/\.md$/i, '') + '」的分支', mine && f.shared && '分享中', mine && new Date(f.updated * 1000).toLocaleDateString('zh-TW'), q && n + ' 處'].filter(Boolean).join(' · ');
-      if (sub) b.append(el('small', '', sub));
+      if (s) b.append(quote(s, q)); if (sub) b.append(el('small', '', sub));
       if (on) b.setAttribute('aria-current', 'true');
-      b.onclick = () => { open(keyOf(f)); if (!query()) nav(false); };
+      b.onclick = () => { open(keyOf(f)); nav(false); };
       d.setAttribute('aria-label', (mine ? '刪除 ' : '移除 ') + f.path);
       d.onclick = async () => {
         if (mine) { if (f.shared && !confirm('「' + f.path + '」正在分享，刪除後連結會失效。要刪除嗎？')) return; if (f.dirty) await push(f, true); try { await api('DELETE', '/' + f.id, {}); } catch (e) { if (e.status !== 404) return say(e.message); } f.gone = true; cloud = cloud.filter(x => x !== f); say('已移到「最近刪除」，可以救回來'); }
@@ -228,7 +241,8 @@ function list() {
       };
       if (g) row.classList.add('in'); if (mine) row.dataset.id = f.id; if (mine && !q && (cloud.length > 1 || dirs.length)) row.append(grip(row, f.path, '', reorder)); row.append(b, d); box.append(row);
     } }
-    if (!box.children.length) box.append(el('p', '', q ? '沒有符合的檔案' : '還沒有存任何文件'));
+    const busy = mine && q && me && all.some(f => f.text == null) && (far.q !== q ? '還在找其他文件…' : far.bad && '沒打開過的文件暫時搜不到，等一下再試一次');
+    if (busy) box.append(el('p', 'more', busy)); else if (!box.children.length) box.append(el('p', '', q ? '沒有符合的檔案' : '還沒有存任何文件'));
   }
   $('#localbox').hidden = !files.length; $('#cloudbox').hidden = !me || shared; $('#who').hidden = !me; $('#who').textContent = me || '';
 }
@@ -249,7 +263,7 @@ function find2() {
   if (vis) { marks = []; $('#hits').hidden = true; return; }
   for (const m of art.querySelectorAll('mark.hit')) m.replaceWith(...m.childNodes);
   art.normalize(); marks = []; at = -1;
-  const q = query(); $('#hits').hidden = !q || !!vis; if (!q || vis) return;
+  const q = query(); $('#hits').hidden = !q || !!vis || !now(); if (!q || vis) return;
   const w = document.createTreeWalker(art, NodeFilter.SHOW_TEXT), nodes = [];
   while (w.nextNode()) if (!w.currentNode.parentElement.closest('.code>button,.math')) nodes.push(w.currentNode);
   for (let n of nodes) for (let i; marks.length < 2000 && (i = n.data.toLowerCase().indexOf(q)) >= 0;) {
@@ -263,7 +277,8 @@ function step(d) {
   if (marks.length) { at = d ? (at + d + marks.length) % marks.length : 0; marks[at].classList.add('now'); marks[at].closest('details')?.setAttribute('open', ''); marks[at].scrollIntoView({block: 'center'}); }
   $('#hits span').textContent = marks.length ? `本頁 ${at + 1} / ${marks.length}` : '本頁沒有';
 }
-let wait; $('#q').oninput = () => { clearTimeout(wait); wait = setTimeout(() => { list(); find2(); }, 180); };
+let wait; const seekNow = e => { if (e.isComposing) return; clearTimeout(wait); wait = setTimeout(() => { list(); find2(); seekFar(); }, 220); }; // 注音還在選字時先不找
+$('#q').oninput = seekNow; $('#q').addEventListener('compositionend', () => seekNow({}));
 $('#q').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) step(e.shiftKey ? -1 : 1); };
 $('#next').onclick = () => step(1); $('#prev').onclick = () => step(-1);
 
@@ -853,7 +868,7 @@ async function start() {
       }
     }
   } catch (e) { say(e.message); }
-  $('#login').hidden = !!me; render(); save();
+  $('#login').hidden = !!me; render(); save(); seekFar();
 }
 const I = {folder: 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z', folderopen: 'M3 17V7a2 2 0 012-2h4l2 2h6a2 2 0 012 2v1M3 17l2.5-7H22l-2.500 7.500a2 2 0 01-1.900 1.500H5a2 2 0 01-2-2z', branch: 'M6 7v10M6 7a2 2 0 100-4 2 2 0 000 4zM6 21a2 2 0 100-4 2 2 0 000 4zM18 9a2 2 0 100-4 2 2 0 000 4zM18 9c0 4-3 5-7 6-3 .7-5 1-5 2', menu: 'M4 6h16M4 12h16M4 18h16', plus: 'M12 5v14M5 12h14', src: 'M8 7l-5 5 5 5M16 7l5 5-5 5', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3', redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3',
   link: 'M10 14a4 4 0 006 0l3-3a4 4 0 00-6-6l-1 1M14 10a4 4 0 00-6 0l-3 3a4 4 0 006 6l1-1', ul: 'M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01', ol: 'M10 6h11M10 12h11M10 18h11M4 4v4M3 8h2M3 14c0-2 3-2 3 0 0 1-3 2-3 4h3', task: 'M12 7h9M12 17h9M3 7l2 2 4-4M3 17l2 2 4-4',

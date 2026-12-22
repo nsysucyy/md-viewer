@@ -38,6 +38,7 @@ node test/cloud.js
 node test/asks.js
 node test/branch.js
 node test/folders.js
+node test/search.js
 ```
 
 ## 上線步驟

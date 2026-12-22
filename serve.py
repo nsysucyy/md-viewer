@@ -173,6 +173,8 @@ class H(BaseHTTPRequestHandler):
                 raise Err(400, "格式不對")
             store.order(user, ids)
             return self.js({"ok": True})
+        if path == "/api/search" and cmd == "POST":  # 用 POST：搜尋字不要留在網址和連線紀錄裡
+            return self.js(store.search(user, self.label(j, "q", 100)))
         if path == "/api/folders":
             match cmd:
                 case "GET": pass

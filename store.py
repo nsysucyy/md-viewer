@@ -225,6 +225,18 @@ class Store:
         n = {r["doc"]: r["n"] for r in self.run("SELECT a.doc, COUNT(*) n FROM asks a JOIN docs d ON d.id=a.doc WHERE d.owner=? AND a.state='open' GROUP BY a.doc", user)}
         return [self.info(r) | {"asks": n.get(r["id"], 0)} for r in self.run("SELECT * FROM docs WHERE owner=? AND (deleted IS NOT NULL)=? ORDER BY CASE WHEN deleted IS NULL THEN pos ELSE -deleted END, id", user, deleted)]
 
+    def search(self, user, q):
+        """在自己所有的文件內容裡找；一份一份讀，免得一次把全部載進記憶體。"""
+        q, out = q.lower(), {}
+        for i in self.run("SELECT id FROM docs WHERE owner=? AND deleted IS NULL", user) if q else ():
+            r = self.one("SELECT text FROM docs WHERE id=? AND owner=? AND deleted IS NULL", i["id"], user)
+            low = r["text"].lower() if r else ""
+            if n := low.count(q):
+                at = low.index(q)
+                a, z = max(r["text"].rfind("\n", 0, at) + 1, at - 14), at + len(q) + 60
+                out[i["id"]] = {"n": n, "s": ("…" if a and r["text"][a - 1] != "\n" else "") + r["text"][a:z].split("\n")[0]}
+        return out
+
     def order(self, user, ids):
         """照 ids 重排；ids 沒提到的（別台剛新增的）留在原位。"""
         with self.lock(user):
