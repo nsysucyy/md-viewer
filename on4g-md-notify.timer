@@ -1,0 +1,8 @@
+[Unit]
+Description=每 5 分鐘看有沒有修改建議要通知
+
+[Timer]
+OnCalendar=*:4/5
+
+[Install]
+WantedBy=timers.target

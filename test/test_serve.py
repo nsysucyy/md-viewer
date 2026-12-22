@@ -7,7 +7,7 @@ from pathlib import Path
 class SSO(BaseHTTPRequestHandler):
     def do_GET(self):
         t = self.headers.get("Cookie", "").removeprefix("on4g_sso=")
-        b = json.dumps({"authenticated": t in ("amy", "bob", "carol", "dan", "eve", "fay", "fay2", "gus"), "username": t, "role": "user"}).encode()
+        b = json.dumps({"authenticated": t in ("amy", "bob", "carol", "dan", "eve", "fay", "fay2", "gus", "hal", "ivy", "joe", "kim"), "username": t, "role": "user"}).encode()
         self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 
     def log_message(self, *a): pass
@@ -164,6 +164,21 @@ class T(unittest.TestCase):
         send("gus", "再來"); self.assertEqual(call("DELETE", u, "gus", {})[0], 200); self.assertEqual(call("DELETE", u, "gus", {})[0], 404); self.assertEqual(len(asks()), 3)
         send("gus", "留著"); call("PUT", p + "/share", "amy", {"on": False}); self.assertEqual(send("bob", "x")[0], 404); self.assertEqual(asks()[0]["author"], "gus"); self.assertFalse(call("PUT", p + "/share", "amy", {"on": True})[1]["edit"])
         call("DELETE", p, "amy", {}); call("DELETE", p.replace("docs", "trash"), "amy", {}); self.assertEqual(st.run("SELECT * FROM asks WHERE doc=?", d["id"]), [])
+
+    def test_notify(self):
+        import notify
+        d, p = self.new("hal", name="公告 <b>.md", text="一\n"); k = call("PUT", p + "/share", "hal", {"on": True, "edit": True})[1]["token"]; u = f"/api/share/{k}/ask"; seq = call("GET", f"/api/share/{k}")[1]["seq"]; mails = []; box = st.outbox
+        send = lambda who, t, n="": self.assertEqual(call("PUT", u, who, {"seq": seq, "text": t, "note": n})[0], 200); run = lambda: notify.run(str(box), lambda *a: mails.append(a))
+        send("bob", "二"); self.assertEqual(list(box.iterdir()), [])  # 不是要通知的帳號
+        st.notify = "hal"
+        try:
+            self.assertEqual(run(), 0); self.assertEqual(mails, []); send("ivy", "二", "錯字<img src=x>"); send("ivy", "三", "錯字<img src=x>"); send("joe", "四")
+            self.assertEqual(notify.run(str(box), lambda *a: 1 / 0), 1); self.assertEqual(len(list(box.iterdir())), 2); run(); self.assertEqual(len(mails), 1)
+            s, t, h = mails[0]; self.assertEqual(s, "有 2 個修改建議等你看"); self.assertIn("ivy 提出修改：公告 <b>.md", t); self.assertIn("https://md.on4g.org/?doc=" + d["id"], t); self.assertNotIn("<img", h); self.assertNotIn("<b>", h); self.assertEqual(list(box.iterdir()), [])
+            send("ivy", "五"); run(); self.assertEqual(len(mails), 1); st.run("UPDATE asks SET told=told-4000"); send("ivy", "六"); run(); self.assertIn("又改了一次", mails[1][1]); self.assertEqual(mails[1][0], "ivy 想修改「公告 <b>.md」")
+            send("kim", "七"); call("DELETE", u, "kim", {}); self.assertEqual(run(), 0); self.assertEqual(len(mails), 2)  # 還沒寄就撤回
+            (box / "x.json").write_text("{"); (box / "y.json").symlink_to("/etc/passwd"); run(); self.assertEqual((len(mails), list(box.iterdir())), (2, []))
+        finally: st.notify = None
 
     def test_interrupted_rebuild(self):
         d, p = self.new("dan", text="中斷"); r = st.repo("dan"); r.rename(r.with_suffix(".old")); (st.repos / "rebuild-x").mkdir()

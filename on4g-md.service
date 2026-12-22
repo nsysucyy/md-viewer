@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 DynamicUser=yes
 StateDirectory=on4g-md
-Environment=MD_BIND=192.168.8.200 MD_PORT=8007 MD_DB=/var/lib/on4g-md/md.sqlite PYTHONDONTWRITEBYTECODE=1
+Environment=MD_BIND=192.168.8.200 MD_PORT=8007 MD_DB=/var/lib/on4g-md/md.sqlite PYTHONDONTWRITEBYTECODE=1 MD_NOTIFY_OWNER=admin
 ExecStart=/usr/bin/python3 /opt/on4g-md/serve.py
 Restart=always
 RestartSec=3

@@ -683,6 +683,7 @@ async function start() {
     catch (e) { render(); $('#start').replaceChildren(el('h2', '', e.status === 404 ? '這個連結打不開了' : '現在打不開'), el('p', '', e.status === 404 ? '可能已經收回或過期，請向分享的人要新的連結。' : e.message)); }
     return;
   }
+  const want = /^[\w-]{16}$/.exec(new URLSearchParams(location.search).get('doc') || '')?.[0]; // 通知信的連結：直接打開那一份
   let s; try { s = JSON.parse(sessionStorage.getItem(KEY)); } catch {}
   try { fs = Math.min(26, Math.max(13, +localStorage.getItem(KEY + '-fs') || 17)); } catch {}
   document.documentElement.style.setProperty('--fs', fs + 'px');
@@ -690,7 +691,8 @@ async function start() {
   render();
   try {
     const r = await fetch('/api/me'); if (!r.ok) throw Error('登入服務暫時連不上，還是可以貼上來看');
-    me = (await r.json()).user;
+    me = (await r.json()).user; if (want && me) history.replaceState(null, '', '/');
+    if (want && !me) { save(); going = true; location.href = 'https://sso.on4g.org/?redirect=' + encodeURIComponent(location.origin + '/?doc=' + want); return; }
     if (me) {
       if (owner !== me) cloud = []; // 換人登入：不顯示上一位的草稿
       owner = me;
@@ -698,7 +700,8 @@ async function start() {
       cloud = (await api('GET')).map(d => old.find(o => o.id === d.id) || {path: d.name, ...d});
       for (const o of old) if (!cloud.some(c => c.id === o.id)) cloud.unshift(o);
       // 還沒開始做別的事，才回到剛剛那一份
-      if (s?.cur && (cur === s.cur || !cur && !$('#text').value)) {
+      if (want) { const f = cloud.find(x => x.id === want); if (f) { await open(keyOf(f)); if (f.asks > 0) openAsks(f); } else say('找不到這份文件，可能已經刪除'); }
+      else if (s?.cur && (cur === s.cur || !cur && !$('#text').value)) {
         if (cloud.some(f => keyOf(f) === s.cur && f.text == null)) await open(s.cur); else cur = s.cur;
         editing = !!s.editing && !!now();
       }

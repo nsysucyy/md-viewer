@@ -37,6 +37,9 @@ const sso = require('http').createServer((q, r) => { const u = /on4g_sso=(\w+)/.
       // 不採用、撤回、放棄
       await c.reload(); await c.waitForSelector('article h1'); await c.click('#edit'); await type(c, '記得帶', '亂改'); await c.click('#sendask'); await c.click('#sgo'); await c.waitForSelector('#note:visible'); await a.reload(); await a.click('#note button'); await a.waitForSelector('#ano:enabled'); await a.fill('#areply', '先不用'); await a.click('#ano'); await a.waitForSelector('#asks', {state: 'hidden'}); P('不採用不會改到文件', !(await art(a)).includes('亂改'));
       await c.reload(); await c.waitForSelector('#note:visible'); P('提的人知道沒採用', (await c.textContent('#note')).includes('沒有被採用。作者說：「先不用」')); await c.click('#edit'); await type(c, '記得帶', '再試'); await c.click('#quit'); P('不改了就回原文', !(await art(c)).includes('再試')); await c.click('#edit'); await type(c, '記得帶', '三'); await c.click('#sendask'); await c.click('#sgo'); await c.waitForSelector('#note button'); await c.click('#note button'); await c.waitForSelector('#note', {state: 'hidden'}); P('可以撤回', await c.textContent('#edit') === '提出修改');
+      // 通知信的連結
+      await c.click('#edit'); await type(c, '記得帶', '四'); await c.click('#sendask'); await c.click('#sgo'); await c.waitForSelector('#note:visible'); const id = await a.evaluate(async () => (await (await fetch('/api/docs')).json())[0].id);
+      const m = await user('amy'); await m.goto(U + '?doc=' + id); await m.waitForSelector('#adoc .new'); P('從信點進來：登入後直接看到修改', m.url() === U && (await art(m)).includes('社團公告'));
       const own = pages[0]; await own.goto(link); await own.waitForSelector('article h1'); P('作者自己開連結不會看到提出修改', !await own.isVisible('#edit'));
     } catch (e) { ok(n + ' ' + e.stack.slice(0, 600), false); if (shots) for (const [i, y] of pages.entries()) await y.screenshot({path: `${shots}/${n}-FAIL${i}.png`}).catch(() => {}); } finally { srv.kill(); fs.rmSync(T, {recursive: true}); }
   };

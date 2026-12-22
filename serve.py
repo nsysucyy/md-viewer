@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """md.on4g.org：Markdown 瀏覽器。看不用登入；存檔／編輯要 SSO，每個人只碰得到自己的文件。
 
-環境變數：MD_BIND、MD_PORT、MD_DB、MD_ORIGIN（寫入時比對 Origin）、SSO_ME_URL
+環境變數：MD_BIND、MD_PORT、MD_DB、MD_ORIGIN（寫入時比對 Origin）、MD_NOTIFY_OWNER（有人提修改時要寄信通知的帳號）、SSO_ME_URL
 """
 import hashlib, json, os, re, threading, time, urllib.error, urllib.request
 from http.cookies import SimpleCookie, CookieError
@@ -33,7 +33,7 @@ def load_static():
 STATIC = load_static()
 
 
-store = Store(DB)
+store = Store(DB, E("MD_NOTIFY_OWNER"))
 
 
 _cache, _lock = {}, threading.Lock()

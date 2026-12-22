@@ -3,7 +3,7 @@
 草稿（自動儲存）只更新 docs.text；真正「儲存」或停筆 10 分鐘才 commit 成一版。
 versions 表記著每一版的 blob，所以整個 repo 隨時能重建：永久刪除就是「少了那份文件，重建一次」。
 """
-import hashlib, os, re, secrets, shutil, sqlite3, subprocess, tempfile, threading, time
+import hashlib, json, os, re, secrets, shutil, sqlite3, subprocess, tempfile, threading, time
 from pathlib import Path
 
 MAX_DOCS, IDLE, MAX_ASKS = 500, 600, 50
@@ -29,7 +29,8 @@ def git(*args, data=None, ok=(0,)):
 
 
 class Store:
-    def __init__(self, path):
+    def __init__(self, path, notify=None):
+        self.outbox, self.notify = Path(path).parent / "outbox", notify  # 只替這個帳號留通知，由 notify.py 寄出
         self.path, self.repos = str(path), Path(path).parent / "repos"
         self.locks, self.guard = {}, threading.Lock()
 
@@ -57,6 +58,7 @@ class Store:
 
     def init(self):
         self.repos.mkdir(parents=True, exist_ok=True)
+        self.outbox.mkdir(exist_ok=True)
         c = self.db()
         c.execute("PRAGMA journal_mode=WAL")
         c.execute("""CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL,
@@ -77,6 +79,8 @@ class Store:
         # 別人提的修改建議。每人每份文件同時只有一個 open，再送一次就是更新它；結束後不留內容，只留結果
         c.execute("""CREATE TABLE IF NOT EXISTS asks(id INTEGER PRIMARY KEY AUTOINCREMENT, doc TEXT NOT NULL, author TEXT NOT NULL, seq INTEGER NOT NULL,
                      base TEXT NOT NULL, text TEXT NOT NULL, note TEXT NOT NULL, state TEXT NOT NULL, reply TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL)""")
+        if "told" not in {r["name"] for r in c.execute("PRAGMA table_info(asks)")}:
+            c.execute("ALTER TABLE asks ADD COLUMN told INTEGER")
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS asks_open ON asks(doc, author) WHERE state='open'")
         for d in self.repos.glob("*.old"):  # 重建到一半被中斷：新的還沒就位就換回舊的
             d.with_suffix(".git").exists() or d.rename(d.with_suffix(".git"))
@@ -362,8 +366,24 @@ class Store:
             if not self.run("UPDATE asks SET seq=?, base=?, text=?, note=?, at=? WHERE doc=? AND author=? AND state='open'", seq, base, text, note, now, r["id"], user):
                 if not self.run("INSERT INTO asks(doc,author,seq,base,text,note,state,at) SELECT ?,?,?,?,?,?,'open',? WHERE (SELECT COUNT(*) FROM asks WHERE doc=? AND state='open')<?", r["id"], user, seq, base, text, note, now, r["id"], MAX_ASKS):
                     raise Err(409, "這份文件的建議太多了，等作者處理完再送")
+            if r["owner"] == self.notify:
+                try:
+                    self.tell(r, user, note, now)
+                except Exception as e:
+                    print("通知沒留下:", e, flush=True)
+
+    def tell(self, r, author, note, now):
+        a = self.one("SELECT id, told FROM asks WHERE doc=? AND author=? AND state='open'", r["id"], author)
+        f = self.outbox / f"{a['id']}.json"
+        if a["told"] and not f.exists() and now - a["told"] < 3600:  # 已經寄過的，同一個人一小時內再改不重寄
+            return
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"author": author, "name": r["name"], "note": note, "doc": r["id"], "at": now, "again": bool(a["told"]) and not f.exists()}, ensure_ascii=False))
+        tmp.rename(f)
+        self.run("UPDATE asks SET told=? WHERE id=?", now, a["id"])
 
     def end_ask(self, aid, state, reply=""):
+        (self.outbox / f"{aid}.json").unlink(missing_ok=True)  # 還沒寄就處理完了，不用寄
         self.run("UPDATE asks SET state=?, reply=?, base='', text='', at=? WHERE id=? AND state='open'", state, reply, int(time.time()), aid)
 
     def unask(self, user, token):

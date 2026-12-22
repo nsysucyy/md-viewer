@@ -1,0 +1,17 @@
+[Unit]
+Description=md.on4g.org 有人提出修改時寄信通知
+After=network-online.target
+ConditionPathExistsGlob=/var/lib/private/on4g-md/outbox/*.json
+
+[Service]
+Type=oneshot
+# 用 root 是為了不讓網站那個帳號拿得到寄信密碼；能寫的地方只有 outbox
+EnvironmentFile=/etc/on4g-health.env
+ExecStart=/usr/bin/python3 -B /opt/on4g-md/notify.py
+TimeoutStartSec=2min
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/private/on4g-md/outbox
+ProtectHome=yes
+PrivateTmp=yes
