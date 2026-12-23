@@ -330,7 +330,9 @@ const Visual = (() => {
   function paste(e) {
     const d = e.clipboardData; if (!range()) return; e.preventDefault();
     let t = d.getData('text/plain').replace(/\r\n?/g, '\n'), h = d.getData('text/html');
-    if (!t && !h) return hooks.say(d.files.length ? '圖片請先放到網路上，再用「圖片」按鈕貼網址' : '剪貼簿是空的');
+    const pics = [...d.files].filter(f => /^image\//.test(f.type));
+    if (pics.length && !t.trim()) return hooks.pics(pics); // 從網頁複製圖片時也會附網址，還是存自己的一份，不怕原網站撤掉
+    if (!t && !h) return hooks.say(d.files.length ? '只能貼圖片，其他檔案放不進來' : '剪貼簿是空的');
     commit(); const pre = at('pre');
     if (pre) { const r = range(); r.deleteContents(); insertInline(document.createTextNode(t)); }
     else if (at('td,th')) insertInline(document.createTextNode(t.replace(/\s*\n\s*/g, ' ').trim()));

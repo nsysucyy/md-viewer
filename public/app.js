@@ -28,6 +28,7 @@ const SAMPLE = {path: '使用說明.md', text: `# 使用說明
 
 - **版本紀錄**：用分支圖看每一版改了什麼、別人的修改從哪裡合進來，隨時可以還原
 - **兩台裝置一起改**：改不同段會自動合在一起，改到同一段才問你
+- **圖片**：編輯時直接貼上、從電腦拖進來，或按圖片按鈕選照片。照片會先縮小、去掉拍攝地點，只有看得到這份文件的人才看得到
 - **資料夾**：按「新資料夾」，把文件按住左邊的六個點拖進去，或用「移到資料夾」。備份也會照資料夾分
 - **排順序**：在「我的文件」按住左邊的六個點，上下拖
 - **分支**：分一份出來慢慢改，原本的不會動。可以拉原文的最新內容，改好再合併回去
@@ -68,7 +69,7 @@ let files = [], cloud = [], me = null, owner = null, cur = '', editing = false, 
 const pics = new Map();
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const say = t => { const s = $('#say'); s.textContent = t; s.hidden = false; try { s.hidePopover(); s.showPopover(); } catch {} clearTimeout(timer); timer = setTimeout(() => s.hidden = true, 3500); }; // popover：小視窗開著時也看得到
+const say = (t, ms = 3500) => { const s = $('#say'); s.textContent = t; s.hidden = false; try { s.hidePopover(); s.showPopover(); } catch {} clearTimeout(timer); timer = setTimeout(() => s.hidden = true, ms); }; // popover：小視窗開著時也看得到
 const copy = t => navigator.clipboard.writeText(t).then(() => say('已複製'), () => say('瀏覽器不允許複製，請長按選取'));
 const nav = on => { document.body.classList.toggle('nav', on); $('#menu').setAttribute('aria-expanded', on); };
 const keyOf = f => f.id ? 'id:' + f.id : f.key, now = () => [...files, ...cloud].find(f => keyOf(f) === cur);
@@ -84,6 +85,7 @@ function find(href, has, all) {
   const same = all().filter(x => x.split('/').pop() === p.split('/').pop());
   return same.length === 1 ? same[0] : undefined;
 }
+const OWN = /^\/img\/[0-9a-f]{24}\.(png|jpg|webp|gif)$/, picUrl = src => shared ? '/s/' + shared + src : src; // 存在這裡的圖；分享頁走分享連結，收回就看不到
 const isRel = h => h && !/^([a-z][a-z\d+.-]*:|\/\/|#)/i.test(h);
 
 const clean = html => DOMPurify.sanitize(html, {RETURN_DOM_FRAGMENT: true, SANITIZE_NAMED_PROPS: true, FORBID_TAGS: ['style', 'form', 'button', 'select', 'textarea', 'video', 'audio', 'dialog'], FORBID_ATTR: ['style', 'srcset', 'contenteditable']});
@@ -140,7 +142,8 @@ function dress() { // 編輯中（vis）不加外框和按鈕，免得混進內�
     p.replaceWith(w); w.append(p, b);
   }
   for (const i of art.querySelectorAll('img:not([data-src])')) {
-    const src = i.getAttribute('src') || '', k = isRel(src) && find(src, p => pics.has(p), () => [...pics.keys()]);
+    let src = i.getAttribute('src') || ''; if (src.startsWith(location.origin + '/img/')) src = src.slice(location.origin.length); if (OWN.test(src)) { i.dataset.src = src; i.src = picUrl(src); continue; }
+    const k = isRel(src) && find(src, p => pics.has(p), () => [...pics.keys()]);
     i.dataset.src = src; if (k) i.src = pics.get(k); else if (isRel(src) || !src) noImage(i);
   }
   for (const a of art.querySelectorAll('a[href]')) if (/^https?:/i.test(a.getAttribute('href'))) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
@@ -321,10 +324,12 @@ async function walk(en, out) {
   }
 }
 const hasFiles = e => e.dataTransfer?.types.includes('Files');
-addEventListener('dragover', e => { if (hasFiles(e)) { e.preventDefault(); document.body.classList.add('drop'); } });
+const allPics = l => l.length > 0 && [...l].every(x => /^image\//.test(x.type));
+addEventListener('dragover', e => { if (hasFiles(e)) { e.preventDefault(); document.body.classList.toggle('put', editing && !!me && allPics(e.dataTransfer.items)); document.body.classList.add('drop'); } });
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drop'); });
 addEventListener('drop', async e => {
   if (!hasFiles(e)) return; e.preventDefault(); document.body.classList.remove('drop');
+  if (editing && me && allPics(e.dataTransfer.files)) { const c = vis && (document.caretPositionFromPoint?.(e.clientX, e.clientY) || document.caretRangeFromPoint?.(e.clientX, e.clientY)), r = document.createRange(), n = c && (c.offsetNode || c.startContainer); if (n && art.contains(n)) { const p = (n.nodeType === 1 ? n : n.parentElement).closest('p,h1,h2,h3,h4,h5,h6'); if (p && art.contains(p)) { r.selectNodeContents(p); r.collapse(false); } else r.setStart(n, c.offset ?? c.startOffset); /* 放在那一段後面，不把句子切開 */ return addPics(e.dataTransfer.files, {r}); } return addPics(e.dataTransfer.files); }
   const ens = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry?.()).filter(Boolean), out = [];
   try { for (const en of ens) await walk(en, out); take(out); } catch { say('檔案讀取失敗'); }
 });
@@ -479,7 +484,7 @@ Visual.init(art, {
     for (const b of document.querySelectorAll('#fmt [data-c]')) { const c = b.dataset.c; if (c in on || /^h\d$/.test(c)) b.setAttribute('aria-pressed', c === block || !!on[c]); }
     $('#tbl').hidden = !inTable; $('[data-c=undo]').disabled = !undo; $('[data-c=redo]').disabled = !redo;
   },
-  ask,
+  ask, pics: l => addPics(l),
 });
 $('#tools').onmousedown = e => { if (e.target.closest('button')) e.preventDefault(); }; // 不讓按鈕搶走游標
 $('#tools').addEventListener('click', e => { const c = e.target.closest('[data-c]')?.dataset.c; if (!c) return; /^(link|image|math)$/.test(c) ? ask(c) : Visual.cmds[c](); });
@@ -492,7 +497,8 @@ function ask(kind, node) {
   const m = kind === 'math'; $('#b1').hidden = m; $('#bm').hidden = !m; $('#b2').hidden = $('#b2l').hidden = m || kind === 'link' && !node && !!r && !r.collapsed; $('#bmore').hidden = !m; $('#bdel').hidden = !node;
   $('#b1').value = node && !m ? node.getAttribute(kind === 'link' ? 'href' : 'data-src') || node.getAttribute('src') || '' : ''; $('#b2').value = node && !m ? kind === 'link' ? node.textContent : node.alt : '';
   $('#bm').value = m ? node ? node.dataset.tex : r && !r.collapsed ? r.toString() : '' : ''; $('#bbig').checked = m && node ? !!node.dataset.big : false; preview();
-  $('#box').showModal(); (m ? $('#bm') : $('#b1')).focus();
+  $('#bpics').hidden = kind !== 'image'; $('#fpic').multiple = !node; if (kind === 'image') $('#b1l').textContent = node ? '圖片網址' : '或貼圖片網址';
+  $('#box').showModal(); (m ? $('#bm') : kind === 'image' && !node ? $('#bpic') : $('#b1')).focus();
 }
 const preview = () => { const e = $('#bshow'); e.dataset.tex = $('#bm').value || '\\text{ }'; e.dataset.raw = $('#bm').value; $('#bbig').checked ? e.dataset.big = 1 : delete e.dataset.big; drawMath(e); };
 $('#bm').oninput = $('#bbig').onchange = preview;
@@ -520,6 +526,50 @@ $('#bok').onclick = () => {
     else { const a = V.mk('a', text || u); a.setAttribute('href', u); V.insertInline(a); }
   });
 };
+
+// ---- 圖片：先在瀏覽器縮小（順便去掉照片裡的拍攝地點），再存到自己的帳號 ----
+async function shrink(file) {
+  if (file.type === 'image/gif') { if (file.size > 5e6) throw Error('GIF 太大，上限 5 MB'); return file; } // 重畫會變成不動的
+  const u = URL.createObjectURL(file), i = new Image(); i.src = u;
+  try {
+    await i.decode(); const w = i.naturalWidth, h = i.naturalHeight; if (!w || !h) throw 0;
+    const k = Math.min(1, 1800 / w, Math.sqrt(9e6 / (w * h)), 16000 / h), c = el('canvas'); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k)); // 長截圖只看寬度，字才不會糊
+    const g = c.getContext('2d'), make = (type, q) => new Promise(r => c.toBlob(r, type, q)); g.imageSmoothingQuality = 'high'; g.drawImage(i, 0, 0, c.width, c.height);
+    const flat = q => { g.globalCompositeOperation = 'destination-over'; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); return make('image/jpeg', q); };
+    let b = await (/jpe?g|hei[cf]/.test(file.type) ? make('image/jpeg', .86) : make('image/webp', .92)); // 截圖、去背圖用 webp；不會做 webp 的瀏覽器會給 png
+    if (!b || b.size > 3e6) b = await flat(.82); if (!b || b.size > 5e6) b = await flat(.6); if (!b) throw 0; return b;
+  } catch { throw Error('這張圖片讀不出來，換成 JPG 或 PNG 再試'); } finally { URL.revokeObjectURL(u); }
+}
+async function upload(file) {
+  const b = await shrink(file); let r; try { r = await fetch('/api/img', {method: 'POST', headers: {'Content-Type': b.type}, body: b}); } catch { throw Error('連不上伺服器，圖片沒有放進去'); }
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw Error(j.error || '圖片沒有放進去，請再試一次'); return j.url;
+}
+async function addPics(list, spot = {}) {
+  const l = [...list].filter(x => /^image\//.test(x.type)), f = now(); if (!l.length) return say('只能放圖片'); if (!editing || !me) return say('先按「編輯」，再放圖片');
+  const r = spot.r || (vis && Visual.range()?.cloneRange()), urls = []; let bad = '';
+  for (const [k, x] of l.entries()) { say('正在放圖片…' + (l.length > 1 ? ` ${k + 1} / ${l.length}` : ''), 60000); try { urls.push(await upload(x)); } catch (e) { bad = e.message; } }
+  while (Visual.busy) await new Promise(r => setTimeout(r, 150)); // 注音還在選字，等一下
+  if (!urls.length) return say(bad); if (now() !== f || !editing) return say('文件已經換了，圖片沒有放進去');
+  if (!vis) { const t = urls.map(u => `![圖片](${u})`).join('\n\n'); ed.focus(); if (!document.execCommand('insertText', false, t)) { ed.setRangeText(t, ed.selectionStart, ed.selectionEnd, 'end'); ed.dispatchEvent(new Event('input')); } }
+  else {
+    const V = Visual, made = urls.map(u => { const i = V.mk('img'); i.alt = '圖片'; i.setAttribute('src', u); return i; }), last = made.at(-1); art.focus({preventScroll: true});
+    if (r && art.contains(r.startContainer)) { const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+    V.act(() => {
+      if (spot.node?.isConnected) { last.alt = spot.node.alt; spot.node.replaceWith(last); }
+      else if (V.at('li,td,th,blockquote')) for (const i of made) V.insertInline(i);
+      else { V.insertBlocks(made.map(i => V.mk('p', i))); const p = last.closest('p'); let n = p.nextElementSibling; if (!/^(P|H\d)$/.test(n?.tagName)) p.after(n = V.mk('p', V.mk('br'))); V.caret(n, 0); } // 圖自己一段，游標到下一段繼續寫
+      dress();
+    });
+    last.addEventListener('load', () => last.scrollIntoView({block: 'nearest'}), {once: true});
+  }
+  say(bad ? `放好 ${urls.length} 張，其他的沒成功：${bad}` : urls.length > 1 ? `放好 ${urls.length} 張圖片` : '圖片放好了');
+}
+$('#bpic').onclick = () => $('#fpic').click();
+$('#fpic').onchange = e => { const l = [...e.target.files]; e.target.value = ''; if (!l.length) return; const {node, r} = asking; $('#box').close(); addPics(l, {node, r}); };
+addEventListener('paste', e => { // 排版編輯由 Visual 處理
+  const l = [...e.clipboardData?.files || []].filter(x => /^image\//.test(x.type)); if (!l.length || e.defaultPrevented || e.clipboardData.getData('text/plain').trim()) return;
+  if (editing && e.target === ed) { e.preventDefault(); addPics(l); } else if (!editing) say(now() ? '先按「編輯」，再貼圖片' : '先開一份文件、按「編輯」，再貼圖片');
+});
 $('#box').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && (e.target.matches('#b1,#b2') || e.target.id === 'bm' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); $('#bok').click(); } });
 
 // ---- 版本紀錄 ----
@@ -608,7 +658,7 @@ function spot(p, q) { // 改了一段：把真正不同的字標出來
 function piece(md) { // 排版一小段，給版本紀錄用
   const d = el('div', 'piece'), m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(\r?\n|$)/.exec(md); d.append(clean(marked.parse(m ? md.slice(m[0].length) : md)));
   for (const x of d.querySelectorAll('.math')) drawMath(x); for (const x of d.querySelectorAll('input')) x.disabled = true; for (const x of d.querySelectorAll('a')) { x.target = '_blank'; x.rel = 'noopener noreferrer'; }
-  for (const x of d.querySelectorAll('img')) if (!/^https?:/i.test(x.getAttribute('src'))) x.replaceWith(el('span', 'noimg', '圖片：' + (x.alt || x.getAttribute('src'))));
+  for (const x of d.querySelectorAll('img')) if (OWN.test(x.getAttribute('src'))) x.src = picUrl(x.getAttribute('src')); else if (!/^https?:/i.test(x.getAttribute('src'))) x.replaceWith(el('span', 'noimg', '圖片：' + (x.alt || x.getAttribute('src'))));
   return d;
 }
 $('#hdiff').onclick = () => { H.full = false; hdraw(); }; $('#hfull').onclick = () => { H.full = true; hdraw(); };
@@ -830,9 +880,25 @@ const more = on => { $('#extra').classList.toggle('on', on); $('#more').setAttri
 $('#more').onclick = e => { e.stopPropagation(); more(!$('#extra').classList.contains('on')); }; addEventListener('click', e => { if (!e.target.closest('#small,#big')) more(false); });
 
 $('#copy').onclick = () => (Visual.flush(), copy(now().text));
-$('#down').onclick = () => {
-  const f = now(), a = el('a'), u = URL.createObjectURL(new Blob([f.text], {type: 'text/markdown;charset=utf-8'})), n = f.path.split('/').pop();
-  a.href = u; a.download = /\.\w+$/.test(n) ? n : (n || '未命名') + '.md'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); more(false); say('已下載「' + a.download + '」');
+// 只打包不壓縮的 zip（圖片本來就壓過了）
+const CRC = Uint32Array.from({length: 256}, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ n >>> 1 : n >>> 1; return n; });
+function zip(items) { // [[路徑, Uint8Array]]
+  const out = [], dir = [], d = new Date(), time = d.getHours() << 11 | d.getMinutes() << 5 | d.getSeconds() >> 1, day = d.getFullYear() - 1980 << 9 | d.getMonth() + 1 << 5 | d.getDate(); let at = 0, size = 0;
+  const row = l => { const b = new Uint8Array(l.reduce((n, [w]) => n + w, 0)), v = new DataView(b.buffer); let p = 0; for (const [w, x] of l) { w === 2 ? v.setUint16(p, x, true) : v.setUint32(p, x, true); p += w; } return b; };
+  for (const [path, data] of items) {
+    const name = new TextEncoder().encode(path); let c = -1; for (const x of data) c = CRC[(c ^ x) & 255] ^ c >>> 8; c = ~c >>> 0;
+    const same = [[2, 20], [2, 0x800], [2, 0], [2, time], [2, day], [4, c], [4, data.length], [4, data.length], [2, name.length], [2, 0]]; // 0x800：檔名是 UTF-8
+    out.push(row([[4, 0x04034b50], ...same]), name, data); const e = row([[4, 0x02014b50], [2, 20], ...same, [2, 0], [2, 0], [2, 0], [4, 0], [4, at]]); dir.push(e, name); at += 30 + name.length + data.length; size += e.length + name.length;
+  }
+  return new Blob([...out, ...dir, row([[4, 0x06054b50], [2, 0], [2, 0], [2, items.length], [2, items.length], [4, size], [4, at], [2, 0]])], {type: 'application/zip'});
+}
+$('#down').onclick = async () => {
+  more(false); const f = now(), text = f.text, last = f.path.split('/').pop(), name = /\.\w+$/.test(last) ? last : (last || '未命名') + '.md', REF = /(^|[^\w./-])\/(img\/[0-9a-f]{24}\.(?:png|jpg|webp|gif))/g, got = []; let miss = 0;
+  const refs = [...new Set([...text.matchAll(REF)].map(m => m[2]))]; if (refs.length) say('正在打包圖片…', 60000);
+  await Promise.all(refs.map(async p => { try { const r = await fetch(picUrl('/' + p)); if (!r.ok) throw 0; got.push([p, new Uint8Array(await r.arrayBuffer())]); } catch { miss++; } }));
+  const save = (blob, n) => { const a = el('a'), u = URL.createObjectURL(blob); a.href = u; a.download = n; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); };
+  if (!got.length) { save(new Blob([text], {type: 'text/markdown;charset=utf-8'}), name); return say(miss ? '已下載文件，但圖片拿不到' : '已下載「' + name + '」'); }
+  save(zip([[name, new TextEncoder().encode(text.replace(REF, '$1$2'))], ...got.sort()]), base(f) + '.zip'); say(`已下載「${base(f)}.zip」，裡面有文件和 ${got.length} 張圖片` + (miss ? `，另外 ${miss} 張拿不到` : '')); // 圖片放在旁邊的 img 資料夾，別的程式打開也看得到
 };
 // ---- 存成 PDF：交給瀏覽器列印，文字才選得到、公式才清楚 ----
 let printed = 0;

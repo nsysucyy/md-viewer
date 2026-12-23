@@ -135,6 +135,7 @@ div.math,.math[data-big]{display:block;overflow-x:auto;overflow-y:hidden;padding
 dialog{width:min(460px,calc(100vw - 32px));border:0;border-radius:12px;background:var(--paper);color:var(--ink);padding:20px;box-shadow:0 20px 60px #0006}
 dialog::backdrop{background:#07140dA6}
 dialog h2{font:900 21px/1.3 var(--serif);margin:0 0 8px}dialog label{display:block;margin:10px 0 4px;font-size:14px;color:var(--dim)}
+#bpic{width:100%;background:var(--tint);border:1px solid var(--grid);color:var(--green);font-weight:700}#bpics p{margin:6px 0 14px;font-size:14px}
 #bm{font-family:var(--mono);resize:vertical}
 #bshow{min-height:64px;margin:10px 0 0!important;padding:14px 10px;background:var(--tint);border-radius:8px;text-align:center;overflow-x:auto}
 #bmore label{display:flex;align-items:center;gap:8px;min-height:44px;margin:0;font-size:16px;color:var(--ink)}#bmore input{width:20px;height:20px;accent-color:var(--green)}
@@ -171,7 +172,7 @@ dialog.big[open]{display:flex;flex-direction:column}
 .part{background:var(--tint);border-radius:4px;padding:10px 14px;margin:8px 0}.part b{font-size:14px;color:var(--green)}.part p{margin:2px 0 0;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;max-height:9em;overflow-y:auto}
 .stack{display:grid;gap:8px;margin-top:16px}.stack button:not(.go){border:1px solid var(--line)}.stack [data-p=""]{border:0!important;color:var(--dim)}
 #say{border:0;margin:0;inset:auto;position:fixed;left:50%;bottom:28px;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);background:var(--ink);color:var(--paper);padding:10px 18px;border-radius:8px;font-size:15px;z-index:9}
-body.drop::after{content:"放開就會打開";position:fixed;inset:0;display:grid;place-items:center;background:#1f7354ee;color:#fff;font:900 34px var(--serif);z-index:10}
+body.drop.put::after{content:"放開就放進文件"!important}body.drop::after{content:"放開就會打開";position:fixed;inset:0;display:grid;place-items:center;background:#1f7354ee;color:#fff;font:900 34px var(--serif);z-index:10}
 #shade{display:none}
 @media(max-width:900px){
  body{grid-template-columns:minmax(0,1fr)}#menu{display:inline-flex}header{padding:6px 12px 6px 4px;gap:2px}#logo{padding:0 4px}

@@ -7,7 +7,7 @@ from pathlib import Path
 class SSO(BaseHTTPRequestHandler):
     def do_GET(self):
         t = self.headers.get("Cookie", "").removeprefix("on4g_sso=")
-        b = json.dumps({"authenticated": t in ("amy", "bob", "carol", "dan", "eve", "fay", "fay2", "gus", "hal", "ivy", "joe", "kim", "lee", "mia", "ned", "oli", "pam"), "username": t, "role": "user"}).encode()
+        b = json.dumps({"authenticated": t in ("amy", "bob", "carol", "dan", "eve", "fay", "fay2", "gus", "hal", "ivy", "joe", "kim", "lee", "mia", "ned", "oli", "pam", "quin", "rae", "sue"), "username": t, "role": "user"}).encode()
         self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 
     def log_message(self, *a): pass
@@ -29,7 +29,7 @@ def call(m, p, user=None, data=None, origin="https://md.test", ctype="applicatio
     c = http.client.HTTPConnection("127.0.0.1", web.server_port, timeout=10)
     h = {"Cookie": "on4g_sso=" + user} if user else {}
     if data is not None: h |= {"Origin": origin, "Content-Type": ctype}
-    c.request(m, p, json.dumps(data) if data is not None else None, h); r = c.getresponse(); b = r.read(); c.close()
+    c.request(m, p, data if isinstance(data, bytes) else json.dumps(data) if data is not None else None, h); r = c.getresponse(); b = r.read(); c.close()
     return r.status, (json.loads(b) if "json" in r.headers["Content-Type"] else b), r.headers
 
 
@@ -185,6 +185,41 @@ class T(unittest.TestCase):
         call("DELETE", w.replace("docs", "trash"), "oli", {}); before = tree(); self.assertEqual(before, ["分支.md", "筆記.md", "雜.md_/改名.md"]); self.assertEqual(st.version_text("oli", a["id"], G(p + "/versions")[0]["seq"])["text"], "甲\n")  # 重建過的 repo 也對
         call("DELETE", q, "oli", {}); call("DELETE", F, "oli", {"name": "雜.md"}); call("POST", q.replace("docs", "trash"), "oli", {}); self.assertEqual(G(q)["folder"], ""); mv(p, "新的/一層"); call("DELETE", p, "oli", {}); call("POST", p.replace("docs", "trash"), "oli", {}); self.assertIn("新的/一層/筆記.md", tree())
         self.assertEqual(st.free_path("oli", "x", "a.md", "../.git/x"), "未命名/git/x/a.md")
+
+    PNG = b"\x89PNG\r\n\x1a\n"
+    def up(self, user, tail=b"x"):
+        s, j, _ = call("POST", "/api/img", user, self.PNG + tail, ctype="image/png"); self.assertEqual(s, 201, j); return j["url"]
+
+    def test_images(self):
+        G = lambda p, who=None: call("GET", p, who)[0]
+        a = self.up("quin", b"A"); s, b, h = call("GET", a, "quin")
+        self.assertEqual((s, b, h["Content-Type"], h["Cache-Control"], h["X-Content-Type-Options"]), (200, self.PNG + b"A", "image/png", "private, max-age=86400", "nosniff")); self.assertIn("sandbox", h["Content-Security-Policy"])
+        self.assertEqual([G(a), G(a, "rae"), G(a.replace(".png", ".jpg"), "quin"), G("/img/" + "0" * 24 + ".png", "quin")], [404] * 4)
+        P = lambda who, d, **k: call("POST", "/api/img", who, d, **{"ctype": "image/png"} | k)[0]
+        self.assertEqual([P(None, self.PNG), P("quin", self.PNG, origin="https://fate.on4g.org"), P("quin", b"<svg onload=alert(1)>", ctype="image/svg+xml"), P("quin", b"<html>"), P("quin", self.PNG, ctype="text/plain")], [401, 403, 415, 415, 403])
+        k = http.client.HTTPConnection("127.0.0.1", web.server_port, timeout=10); k.putrequest("POST", "/api/img")
+        for x in (("Cookie", "on4g_sso=quin"), ("Origin", "https://md.test"), ("Content-Type", "image/png"), ("Content-Length", "5000001")): k.putheader(*x)
+        k.endheaders(); self.assertEqual(k.getresponse().status, 413); k.close()
+        # 分享：只有最後儲存的版本裡的圖看得到，草稿的不行，收回就不行
+        d, p = self.new("quin", name="圖.md", text=f"![圖]({a})\n"); c = self.up("quin", b"C"); call("PUT", p, "quin", {"name": "圖.md", "text": f"![圖]({a})\n\n![新]({c})\n", "rev": 1})
+        t = call("PUT", p + "/share", "quin", {"on": True, "days": None, "edit": True})[1]["token"]; self.assertEqual([G(f"/s/{t}{a}"), G(f"/s/{t}{c}"), G(f"/s/{t}{c}", "quin"), G(a)], [200, 404, 200, 404])
+        # 備份 repo 裡有圖，只放一次
+        files = lambda u: store_mod.git("-C", str(st.repo(u)), "ls-tree", "-r", "--name-only", "-z", "main").stdout.decode().split("\0")[:-1]
+        self.assertEqual(files("quin"), [a[1:], "圖.md"])
+        # 別人提修改帶圖來：作者看得到；開分支：對方留著自己的一份
+        r = self.up("rae", b"R"); seq = call("GET", f"/api/share/{t}")[1]["seq"]; self.assertEqual(G(r, "quin"), 404)
+        self.assertEqual(call("PUT", f"/api/share/{t}/ask", "rae", {"seq": seq, "text": f"![圖]({a})\n\n![我的]({r}) ![偷]({c})\n"})[0], 200); self.assertEqual([G(r, "quin"), G(c, "rae"), G(a, "rae")], [200, 404, 404])
+        n = call("POST", f"/api/share/{t}/branch", "rae", {"name": "分支.md"})[1]; self.assertEqual([G(a, "rae"), G(c, "rae")], [200, 404]); self.assertEqual(files("rae"), [a[1:], "分支.md"])
+        call("PUT", p + "/share", "quin", {"on": False}); self.assertEqual([G(f"/s/{t}{a}"), G(f"/s/{t}{a}", "rae"), G(f"/s/{t}{r}", "sue")], [404, 200, 404])
+        # 一天沒用到的清掉，用到的（草稿、建議）留著
+        x = self.up("quin", b"X"); st.tidy(); self.assertEqual(G(x, "quin"), 200); st.tidy(time.time() + 90000); self.assertEqual([G(x, "quin"), G(c, "quin"), G(r, "quin"), G(r, "rae")], [404, 200, 200, 200])
+        # 永久刪除：圖跟著從資料庫和 repo 消失，別人分支裡的不受影響；另一份還在用的留著
+        e, _ = self.new("quin", name="留.md", text=f"![]({c})"); call("DELETE", p, "quin", {}); self.assertEqual(G(a, "quin"), 200); self.assertEqual(call("DELETE", "/api/trash/" + d["id"], "quin", {})[0], 200)
+        self.assertEqual([G(a, "quin"), G(c, "quin"), G(a, "rae")], [404, 200, 200]); self.assertEqual(files("quin"), [c[1:], "留.md"])
+        q = "/api/docs/" + n["id"]; call("DELETE", q, "rae", {}); call("DELETE", "/api/trash/" + n["id"], "rae", {}); self.assertEqual(G(a, "rae"), 404); self.assertIsNone(st.one("SELECT 1 FROM blobs WHERE id=?", a[5:29]))
+        old, store_mod.MAX_PICS = store_mod.MAX_PICS, 12
+        try: self.up("sue", b"1"); self.assertEqual(P("sue", self.PNG), 409)
+        finally: store_mod.MAX_PICS = old
 
     def test_search(self):
         S = lambda q, who="pam": call("POST", "/api/search", who, {"q": q}); a, p = self.new("pam", text="# 標題\n\n- 這一行很前面有很多很多很多很多很多很多的字然後才是 Fourier 轉換，後面還有\n\nfourier\n"); b, _ = self.new("pam", text="別的\n"); self.new("ned", text="fourier 是別人的\n")
