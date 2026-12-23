@@ -192,3 +192,18 @@ body.drop::after{content:"放開就會打開";position:fixed;inset:0;display:gri
  #start .acts button{flex:1 1 auto;padding:0 12px}#start .acts .go{flex-basis:100%;min-height:50px;font-size:17px}
 }
 @media(prefers-reduced-motion:reduce){aside{transition:none!important}}
+
+/* 列印、存成 PDF：只留文件本身，一律白底黑字 */
+table.fit{display:table!important;max-width:none!important;width:min-content!important}table.full{width:max-content!important}table.fit :is(th,td){min-width:0!important}
+@page{size:A4;margin:18mm 17mm 20mm;@top-left{content:""}@bottom-center{content:counter(page) " / " counter(pages);font:9pt "Noto Sans TC",sans-serif;color:#52655c}}
+@media print{
+:root{color-scheme:light!important}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+html,body,main,#doc,#pair{display:block!important;height:auto!important;min-height:0!important;overflow:visible!important;padding:0!important;margin:0!important;background:none!important}
+:is(header,aside,#shade,.top,#note,#ed,dialog,#say,.fm,.code button){display:none!important}
+article{display:block!important;max-width:none!important;min-height:0!important;padding:0!important;border:0!important;box-shadow:none!important;overflow:visible!important;font-size:11pt;line-height:1.7;orphans:3;widows:3}
+:is(article,.prose) :is(h1,h2,h3,h4,h5,h6){break-after:avoid;break-inside:avoid}:is(img,tr,blockquote,div.math,.math[data-big]){break-inside:avoid}article img{max-height:225mm}
+article pre{white-space:pre-wrap!important;overflow:visible!important;overflow-wrap:anywhere;padding-right:18px!important;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+article .scroll{overflow:visible}:is(article,.prose) table{font-size:calc(.93em*var(--fit,1))}article :is(th,td){min-width:0;padding:.5em .8em}article thead{display:table-header-group}
+article :is(div.math,.math[data-big]){overflow:visible;font-size:calc(1em*var(--fit,1))}article .math.wrap .katex{white-space:normal;line-height:2}
+mark.hit{background:none;outline:0}article summary{list-style:none}article a{text-decoration-color:#9fcdb8}
+}

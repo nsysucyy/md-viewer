@@ -41,6 +41,7 @@ const SAMPLE = {path: '使用說明.md', text: `# 使用說明
 | 跳到某一節 | 點清單裡的「大綱」 |
 | 找一個詞 | 用搜尋框，會找所有打開的檔案，登入後連「我的文件」一起找 |
 | 看原始碼 | 按「原始碼」 |
+| 下載、存成 PDF | 上方的兩個按鈕，手機在「⋯」裡 |
 | 字太小 | 按「A＋」 |
 
 ## 支援的格式
@@ -86,17 +87,18 @@ function find(href, has, all) {
 const isRel = h => h && !/^([a-z][a-z\d+.-]*:|\/\/|#)/i.test(h);
 
 const clean = html => DOMPurify.sanitize(html, {RETURN_DOM_FRAGMENT: true, SANITIZE_NAMED_PROPS: true, FORBID_TAGS: ['style', 'form', 'button', 'select', 'textarea', 'video', 'audio', 'dialog'], FORBID_ATTR: ['style', 'srcset', 'contenteditable']});
+const base = f => f.path.split('/').pop().replace(/\.(md|markdown|mdown|mkd|txt)$/i, '') || '未命名';
 const label = () => { const f = now(); $('#path').textContent = f ? f.path : ''; if (f?.id && f.folder && !shared) $('#path').append(el('small', 'where', f.folder)); };
 function render() {
   const f = now(); if (!f) { cur = ''; editing = false; }
   const src = editing && mode === 'source';
   $('#start').hidden = !!f; $('#doc').hidden = !f;
   document.body.classList.toggle('editing', editing); document.body.classList.toggle('split', src); if (!src) document.body.classList.remove('prev');
-  for (const [id, on] of [['path', !editing || shared], ['name', editing && !shared], ['src', !editing], ['copy', !editing], ['edit', !editing && (!shared || askable()), ], ['quit', editing && shared], ['sendask', editing && shared], ['share', !!me && !shared], ['fork', !!shared && !!f && !editing && !A.own], ['branch', !!f?.id && !shared && !editing], ['move', !!f?.id && !shared && !editing], ['log', !!f?.id && !shared], ['done', editing && !shared], ['save', editing && !shared], ['tools', editing], ['ed', src]]) $('#' + id).hidden = !on;
+  for (const [id, on] of [['path', !editing || shared], ['name', editing && !shared], ['src', !editing], ['copy', !editing], ['down', !editing], ['pdf', !editing], ['edit', !editing && (!shared || askable()), ], ['quit', editing && shared], ['sendask', editing && shared], ['share', !!me && !shared], ['fork', !!shared && !!f && !editing && !A.own], ['branch', !!f?.id && !shared && !editing], ['move', !!f?.id && !shared && !editing], ['log', !!f?.id && !shared], ['done', editing && !shared], ['save', editing && !shared], ['tools', editing], ['ed', src]]) $('#' + id).hidden = !on;
   label(); $('#src').setAttribute('aria-pressed', raw);
   if (f && editing && $('#name').value !== f.path) $('#name').value = f.path;
   $('#edit').textContent = shared ? A.asks[0]?.state === 'open' ? '繼續改' : '提出修改' : '編輯'; note();
-  document.title = f && shared ? f.path : 'Markdown 瀏覽器';
+  document.title = f ? base(f) : 'Markdown 瀏覽器'; // 存 PDF 時瀏覽器拿這個當檔名
   body(); list(); stat();
   if (f && editing) { if (mode === 'source' && ed.value !== f.text) ed.value = f.text; mark(); }
 }
@@ -114,7 +116,7 @@ function body() {
     let text = f.text; const fm = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(\r?\n|$)/.exec(text);
     if (fm) text = text.slice(fm[0].length);
     art.append(clean(marked.parse(text)));
-    if (fm) { const d = el('details'); d.append(el('summary', '', '文件屬性'), el('pre', '', fm[1])); art.prepend(d); }
+    if (fm) { const d = el('details', 'fm'); d.append(el('summary', '', '文件屬性'), el('pre', '', fm[1])); art.prepend(d); }
     dress();
   }
   outline(); find2();
@@ -828,6 +830,25 @@ const more = on => { $('#extra').classList.toggle('on', on); $('#more').setAttri
 $('#more').onclick = e => { e.stopPropagation(); more(!$('#extra').classList.contains('on')); }; addEventListener('click', e => { if (!e.target.closest('#small,#big')) more(false); });
 
 $('#copy').onclick = () => (Visual.flush(), copy(now().text));
+$('#down').onclick = () => {
+  const f = now(), a = el('a'), u = URL.createObjectURL(new Blob([f.text], {type: 'text/markdown;charset=utf-8'})), n = f.path.split('/').pop();
+  a.href = u; a.download = /\.\w+$/.test(n) ? n : (n || '未命名') + '.md'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); more(false); say('已下載「' + a.download + '」');
+};
+// ---- 存成 PDF：交給瀏覽器列印，文字才選得到、公式才清楚 ----
+let printed = 0;
+addEventListener('beforeprint', () => { // 按 Ctrl+P 也會到這裡
+  printed = Date.now(); const W = 43, em = parseFloat(getComputedStyle(art).fontSize); // 紙上一行大約 43 個字寬
+  for (const d of art.querySelectorAll('details:not(.fm)')) d.open = true;
+  const fit = (x, w) => w > W * em ? x.style.setProperty('--fit', Math.max(.45, W * em / w).toFixed(3)) : x.style.removeProperty('--fit');
+  for (const m of art.querySelectorAll('div.math,.math[data-big]')) { const r = [...m.querySelectorAll('.katex-html>.katex-base')].map(b => b.getBoundingClientRect()); if (!r.length) continue; const w = Math.max(...r.map(b => b.right)) - Math.min(...r.map(b => b.left)), long = r.length > 1 && w > W * em * 1.4; m.classList.toggle('wrap', long); fit(m, long ? Math.max(...r.map(b => b.width)) : w); } // 稍微太寬就縮小，寬很多就折行
+  for (const t of art.querySelectorAll('table')) { const [min, max] = ['fit', 'fit full'].map(c => { t.classList.add(...c.split(' ')); const w = t.offsetWidth; t.classList.remove('fit', 'full'); return w; }); fit(t, max * .75 < W * em || max < min * 1.2 ? max : min); } // 縮一點就不用折行的，寧可縮
+});
+$('#pdf').onclick = async () => {
+  more(false); if (raw) { raw = false; render(); }
+  await Promise.race([Promise.all([document.fonts?.ready, ...[...art.querySelectorAll('img')].filter(i => !i.complete).map(i => i.decode().catch(() => {}))]), new Promise(r => setTimeout(r, 2500))]); // 圖片還沒好就等一下，最多 2.5 秒
+  const t = Date.now(); try { print(); } catch {}
+  setTimeout(() => { if (printed < t) say('這個瀏覽器不能存 PDF，請改用 Safari 或 Chrome 打開這一頁'); }, 1200);
+};
 const size = (d, set) => { fs = Math.min(26, Math.max(13, (set || fs) + d)); document.documentElement.style.setProperty('--fs', fs + 'px'); try { localStorage.setItem(KEY + '-fs', fs); } catch {} };
 $('#small').onclick = () => size(-1); $('#big').onclick = () => size(1);
 
@@ -870,7 +891,7 @@ async function start() {
   } catch (e) { say(e.message); }
   $('#login').hidden = !!me; render(); save(); seekFar();
 }
-const I = {folder: 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z', folderopen: 'M3 17V7a2 2 0 012-2h4l2 2h6a2 2 0 012 2v1M3 17l2.5-7H22l-2.500 7.500a2 2 0 01-1.900 1.500H5a2 2 0 01-2-2z', branch: 'M6 7v10M6 7a2 2 0 100-4 2 2 0 000 4zM6 21a2 2 0 100-4 2 2 0 000 4zM18 9a2 2 0 100-4 2 2 0 000 4zM18 9c0 4-3 5-7 6-3 .7-5 1-5 2', menu: 'M4 6h16M4 12h16M4 18h16', plus: 'M12 5v14M5 12h14', src: 'M8 7l-5 5 5 5M16 7l5 5-5 5', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3', redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3',
+const I = {folder: 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z', folderopen: 'M3 17V7a2 2 0 012-2h4l2 2h6a2 2 0 012 2v1M3 17l2.5-7H22l-2.500 7.500a2 2 0 01-1.900 1.500H5a2 2 0 01-2-2z', branch: 'M6 7v10M6 7a2 2 0 100-4 2 2 0 000 4zM6 21a2 2 0 100-4 2 2 0 000 4zM18 9a2 2 0 100-4 2 2 0 000 4zM18 9c0 4-3 5-7 6-3 .7-5 1-5 2', menu: 'M4 6h16M4 12h16M4 18h16', plus: 'M12 5v14M5 12h14', src: 'M8 7l-5 5 5 5M16 7l5 5-5 5', down: 'M12 4v11m0 0l-4.500-4.500M12 15l4.500-4.500M5 20h14', pdf: 'M7 9V3h10v6M7 18H5a2 2 0 01-2-2v-5a2 2 0 012-2h14a2 2 0 012 2v5a2 2 0 01-2 2h-2M7 14h10v7H7z', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3', redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3',
   link: 'M10 14a4 4 0 006 0l3-3a4 4 0 00-6-6l-1 1M14 10a4 4 0 00-6 0l-3 3a4 4 0 006 6l1-1', ul: 'M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01', ol: 'M10 6h11M10 12h11M10 18h11M4 4v4M3 8h2M3 14c0-2 3-2 3 0 0 1-3 2-3 4h3', task: 'M12 7h9M12 17h9M3 7l2 2 4-4M3 17l2 2 4-4',
   quote: 'M9 6H4v6h5V6zm0 6c0 3-1 5-4 6M20 6h-5v6h5V6zm0 6c0 3-1 5-4 6', pre: 'M4 4h16v16H4zM9 10l-2 2 2 2M15 10l2 2-2 2', table: 'M3 5h18v14H3zM3 10h18M3 15h18M10 5v14', image: 'M3 5h18v14H3zM3 16l5-5 5 5 3-3 5 5M15 9h.01', hr: 'M3 12h18', math: 'M18 5H6l7 7-7 7h12', share: 'M12 15V3M8 7l4-4 4 4M5 12v8h14v-8', log: 'M12 7v5l4 2M3 12a9 9 0 109-9 9 9 0 00-8 5M3 4v5h5', more: 'M5 12h.01M12 12h.01M19 12h.01', grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6'};
 function icon(k) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', I[k]); s.append(p); return s; }

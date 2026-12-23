@@ -39,6 +39,7 @@ node test/asks.js
 node test/branch.js
 node test/folders.js
 node test/search.js
+node test/export.js
 ```
 
 ## 上線步驟
