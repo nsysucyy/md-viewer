@@ -7,6 +7,8 @@ import hashlib, json, os, re, secrets, shutil, sqlite3, subprocess, tempfile, th
 from pathlib import Path
 
 MAX_DOCS, IDLE, MAX_ASKS, MAX_FOLDERS = 500, 600, 50, 200
+MAX_PIC, MAX_PICS = 5_000_000, 300_000_000  # 一張、每個帳號總共
+PIC = re.compile(r"/img/([0-9a-f]{24})\.(png|jpg|webp|gif)")  # 內文裡的圖片網址；在備份 repo 裡剛好也是檔案路徑
 ENV = {"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": "/nonexistent", "LC_ALL": "C.UTF-8", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
 WHO = "md.onlte.com <noreply@md.onlte.com>"
 
@@ -19,6 +21,16 @@ class Err(Exception):
 
 def blob_id(data):
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def pic_ids(text):
+    return dict(PIC.findall(text))
+
+
+def pic_type(b):
+    """看內容決定，不信瀏覽器說的。"""
+    return ("png" if b.startswith(b"\x89PNG\r\n\x1a\n") else "jpg" if b.startswith(b"\xff\xd8\xff") else "gif" if b[:6] in (b"GIF87a", b"GIF89a")
+            else "webp" if b[:4] == b"RIFF" and b[8:12] == b"WEBP" else None)
 
 
 def git(*args, data=None, ok=(0,)):
@@ -81,6 +93,9 @@ class Store:
             c.execute("ALTER TABLE versions ADD COLUMN moved INTEGER NOT NULL DEFAULT 0")
         c.execute("CREATE INDEX IF NOT EXISTS versions_doc ON versions(doc, seq)")
         c.execute("CREATE TABLE IF NOT EXISTS folders(owner TEXT NOT NULL, name TEXT NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY(owner, name))")
+        # 圖片：blobs 是內容（author＝誰傳的，算容量用），pics 是誰看得到。別人的文件合併、開分支時只多一筆 pics。saved＝已經在這個人的 repo 裡
+        c.execute("CREATE TABLE IF NOT EXISTS blobs(id TEXT PRIMARY KEY, ext TEXT NOT NULL, size INTEGER NOT NULL, author TEXT NOT NULL, data BLOB NOT NULL)")
+        c.execute("CREATE TABLE IF NOT EXISTS pics(owner TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, saved INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(owner, id))")
         # 別人提的修改建議。每人每份文件同時只有一個 open，再送一次就是更新它。沒採用的內容留著，可以回頭看、改成合併；合併的看版本紀錄，撤回的不留內容
         c.execute("""CREATE TABLE IF NOT EXISTS asks(id INTEGER PRIMARY KEY AUTOINCREMENT, doc TEXT NOT NULL, author TEXT NOT NULL, seq INTEGER NOT NULL,
                      base TEXT NOT NULL, text TEXT NOT NULL, note TEXT NOT NULL, state TEXT NOT NULL, reply TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL)""")
@@ -97,6 +112,56 @@ class Store:
         c.close()
         for r in old:
             self.version(r["owner"], r["id"])
+
+    # ───── 圖片 ─────
+    def add_pic(self, user, data):
+        ext = pic_type(data)
+        if not ext:
+            raise Err(415, "只能放 PNG、JPG、WebP、GIF 圖片")
+        with self.lock(user):
+            if self.one("SELECT COALESCE(SUM(size),0) n FROM blobs WHERE author=?", user)["n"] + len(data) > MAX_PICS:
+                raise Err(409, "圖片空間滿了（每人 300 MB）。永久刪掉一些有圖的文件就會空出來")
+            pid = secrets.token_hex(12)
+            c = self.db()
+            try:
+                c.execute("BEGIN IMMEDIATE")
+                c.execute("INSERT INTO blobs(id,ext,size,author,data) VALUES(?,?,?,?,?)", (pid, ext, len(data), user, data))
+                c.execute("INSERT INTO pics(owner,id,at) VALUES(?,?,?)", (user, pid, int(time.time())))
+                c.execute("COMMIT")
+            finally:
+                c.close()
+        return f"/img/{pid}.{ext}"
+
+    def pic(self, user, pid, ext):
+        return self.one("SELECT b.data FROM blobs b JOIN pics p ON p.id=b.id WHERE p.owner=? AND b.id=? AND b.ext=?", user, pid, ext)
+
+    def shared_pic(self, token, pid, ext):
+        """分享頁只看得到「最後儲存的版本」裡有的圖；連結收回就看不到。"""
+        r, v = self.by_token(token)
+        return self.pic(r["owner"], pid, ext) if pic_ids(self.read(r["owner"], v["blob"])).get(pid) == ext else None
+
+    def lend(self, src, dst, text):
+        """內容要從 src 交到 dst 手上（提修改、開分支、拉更新）：裡面的圖也讓 dst 看得到。只給 src 自己看得到的。"""
+        for i in pic_ids(text) if src != dst else ():
+            self.run("INSERT OR IGNORE INTO pics(owner,id,at) SELECT ?,id,? FROM pics WHERE owner=? AND id=?", dst, int(time.time()), src, i)
+
+    def new_pics(self, user, text, every=False):
+        """這份內容用到、但還沒放進 repo 的圖。"""
+        out = []
+        for i in pic_ids(text):
+            r = self.one("SELECT b.id,b.ext,b.data FROM blobs b JOIN pics p ON p.id=b.id WHERE p.owner=? AND p.id=? AND p.saved<?", user, i, 2 if every else 1)
+            if r:
+                out.append((r["id"], f"img/{r['id']}.{r['ext']}", r["data"]))
+        return out
+
+    def drop_pics(self, user, ids):
+        """拿掉沒有任何文件、版本、建議用到的圖。在 repo 裡的（saved）一定有某一版用到。"""
+        with self.lock(user):
+            for i in ids:
+                if not self.one("SELECT 1 FROM docs WHERE owner=? AND (instr(text,?) OR instr(COALESCE(up_text,''),?))", user, i, i) and not self.one(
+                        "SELECT 1 FROM asks a LEFT JOIN docs d ON d.id=a.doc WHERE (a.author=? OR d.owner=?) AND (instr(a.text,?) OR instr(a.base,?))", user, user, i, i):
+                    self.run("DELETE FROM pics WHERE owner=? AND id=? AND saved=0", user, i)
+        self.run("DELETE FROM blobs WHERE id NOT IN (SELECT id FROM pics)")
 
     # ───── git ─────
     def repo(self, user):
@@ -154,7 +219,8 @@ class Store:
                 self.run("UPDATE docs SET head=? WHERE id=?", blob, did)
                 return False
             path, now = self.free_path(user, did, r["name"], r["folder"]), int(time.time())
-            ch = [(path, data)]
+            pics = self.new_pics(user, r["text"])
+            ch = [(path, data)] + [(p, b) for _, p, b in pics]
             if r["path"] and r["path"] != path and last and last["blob"]:
                 ch.insert(0, (r["path"], None))
             self.git_commit(user, (label or ("更新 " if last else "新增 ") + r["name"]), now, ch)
@@ -163,6 +229,7 @@ class Store:
                 c.execute("BEGIN IMMEDIATE")
                 c.execute("INSERT INTO versions(doc,owner,name,path,blob,at,label) VALUES(?,?,?,?,?,?,?)", (did, user, r["name"], path, blob, now, label))
                 c.execute("UPDATE docs SET path=?, head=? WHERE id=?", (path, blob, did))
+                c.executemany("UPDATE pics SET saved=1 WHERE owner=? AND id=?", [(user, i) for i, _, _ in pics])
                 c.execute("COMMIT")
             finally:
                 c.close()
@@ -172,6 +239,7 @@ class Store:
         """照 versions 表重新產生整個 repo（永久刪除之後用），舊物件整包丟掉。"""
         d = self.repo(user)
         rows = self.run("SELECT * FROM versions WHERE owner=? ORDER BY seq", user)
+        used = set()  # 圖片也跟著重放一次，只放留下來的版本用到的
         tmp = Path(tempfile.mkdtemp(prefix="rebuild-", dir=self.repos))
         try:
             git("init", "-q", "--bare", "-b", "main", str(tmp))
@@ -192,6 +260,10 @@ class Store:
                     if r["blob"]:
                         ch.append((r["path"], data[r["blob"]]))
                         live[r["doc"]] = r["path"]
+                        for i, p, b in self.new_pics(user, data[r["blob"]].decode(), True):
+                            if i not in used:
+                                used.add(i)
+                                ch.append((p, b))
                     else:
                         live.pop(r["doc"], None)
                     out.append(self.commit_stream(b"refs/heads/main", b"", r["label"] or "更新 " + r["name"], r["at"], ch))
@@ -200,6 +272,7 @@ class Store:
             if d.exists():
                 d.rename(old)
             tmp.rename(d)
+            self.run("UPDATE pics SET saved=(id IN (SELECT value FROM json_each(?))) WHERE owner=?", json.dumps(list(used)), user)
             shutil.rmtree(old, ignore_errors=True)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -403,8 +476,10 @@ class Store:
             self.run("DELETE FROM asks WHERE doc=?", did)
             self.run("UPDATE asks SET branch=NULL WHERE branch=?", did)
             self.run("UPDATE docs SET up=NULL, up_token=NULL, up_name=NULL, up_seq=NULL, up_text=NULL WHERE up=?", did)  # 分支留著，但不再記得原文的內容
+            had = [r["id"] for r in self.run("SELECT id FROM pics WHERE owner=? AND saved=1", user)]
             self.rebuild(user)
             self.run("DELETE FROM docs WHERE id=? AND owner=?", did, user)
+            self.drop_pics(user, had)
             self.run("PRAGMA wal_checkpoint(TRUNCATE)")
 
     # ───── 版本 ─────
@@ -485,6 +560,7 @@ class Store:
             if not self.run("UPDATE asks SET branch=?, seq=?, base=?, text=?, note=?, at=? WHERE doc=? AND author=? AND state='open'", branch, seq, base, text, note, now, r["id"], user):
                 if not self.run("INSERT INTO asks(branch,doc,author,seq,base,text,note,state,at) SELECT ?,?,?,?,?,?,?,'open',? WHERE (SELECT COUNT(*) FROM asks WHERE doc=? AND state='open')<?", branch, r["id"], user, seq, base, text, note, now, r["id"], MAX_ASKS):
                     raise Err(409, "這份文件的建議太多了，等作者處理完再送")
+            self.lend(user, r["owner"], text)
             if r["owner"] == self.notify:
                 try:
                     self.tell(r, user, note, now)
@@ -574,6 +650,7 @@ class Store:
                 did, token = p["id"], None
             else:  # 只能拿最後儲存的版本，草稿和草稿的檔名都不能給
                 src, text, seq = v["name"], self.read(p["owner"], v["blob"]), v["seq"]
+                self.lend(p["owner"], user, text)
         if did:
             with self.lock(user):
                 self.version(user, did)
@@ -624,6 +701,7 @@ class Store:
             p = s["doc"]
             if r["up_token"]:
                 text, seq = self.read(p["owner"], s["blob"]), s["seq"]
+                self.lend(p["owner"], user, text)
             else:
                 if not look:
                     self.version(user, p["id"])
@@ -701,7 +779,12 @@ class Store:
                 except Exception as e:
                     print("自動記錄版本失敗:", e, flush=True)
 
-    def tidy(self):
+    def tidy(self, now=None):
+        old = {}  # 傳上來卻沒用到的圖，過一天就清掉
+        for r in self.run("SELECT owner,id FROM pics WHERE saved=0 AND at<?", (now or time.time()) - 86400):
+            old.setdefault(r["owner"], []).append(r["id"])
+        for user, ids in old.items():
+            self.drop_pics(user, ids)
         for d in self.repos.glob("*.git"):
             try:
                 git("-C", str(d), "gc", "--auto", "-q")

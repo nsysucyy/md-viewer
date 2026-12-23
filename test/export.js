@@ -1,0 +1,38 @@
+// node md/test/export.js [截圖資料夾]：下載 .md、存成 PDF（需要 pdftotext）
+const {chromium, devices} = require('playwright'), {spawn} = require('child_process'), fs = require('fs'), os = require('os'), path = require('path');
+const shots = process.argv[2]; let fails = 0; const ok = (n, v) => { if (!v) fails++; console.log(v ? 'PASS' : 'FAIL', n); };
+const sso = require('http').createServer((q, r) => { const u = /on4g_sso=(\w+)/.exec(q.headers.cookie || '')?.[1]; r.end(JSON.stringify({authenticated: !!u, username: u})); }).listen(8019);
+(async () => {
+  const b = await chromium.launch({env: {...process.env, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8'}}); // 沒設語系時中文檔名會變 download
+  const run = async (n, port, o) => {
+    const T = fs.mkdtempSync(os.tmpdir() + '/mde-'), U = `http://localhost:${port}/`, phone = n === 'phone', pages = [];
+    const srv = spawn('python3', [path.join(__dirname, '../serve.py')], {env: {...process.env, MD_BIND: '127.0.0.1', MD_PORT: port, MD_DB: T + '/t.sqlite', MD_ORIGIN: U.slice(0, -1), SSO_ME_URL: 'http://127.0.0.1:8019/'}});
+    try {
+      await new Promise(r => setTimeout(r, 1200));
+      const P = (m, v) => ok(n + ' ' + m, v), user = async (name, inside) => {
+        const c = await b.newContext(o); c.setDefaultTimeout(9000); if (inside) await c.addCookies([{name: 'on4g_sso', value: name, url: U}]); if (!shots) await c.route(/googleapis|gstatic/, r => r.abort());
+        await c.route(/sso\.onlte\.com/, async r => { await c.addCookies([{name: 'on4g_sso', value: name, url: U}]); r.fulfill({status: 302, headers: {location: new URL(r.request().url()).searchParams.get('redirect')}}); });
+        const p = await c.newPage(); pages.push(p); p.on('pageerror', e => P(name + ' pageerror ' + e.message, false)); p.on('console', m => /Content Security/.test(m.text()) && P(m.text(), false)); p.on('dialog', d => d.accept()); return p; };
+      const shot = (s, q) => shots && q.waitForTimeout(250).then(() => q.screenshot({path: `${shots}/${n}-${s}.png`})), wide = q => q.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+      const type = async (q, text, s) => { await q.click(`article p:has-text("${text}")`); await q.keyboard.press('End'); await q.keyboard.type(s); }, art = q => q.textContent('article');
+      const {execFileSync: X} = require('child_process'), a = await user('amy', true), menu = async () => { if (phone) await a.click('#more'); }, cols = 9;
+      const doc = ['---', 'secret: 屬性不印', '---', '# 期末報告', '', '這是 **重點**，看 [官網](https://onlte.com)，行內 $e^{i\\pi}+1=0$。', '', '$$\\sum_{k=1}^{n} k + ' + Array.from({length: 26}, (_, k) => `x_{${k}}y_{${k}}`).join('+') + '=ENDTAG$$', '', '$$\\begin{pmatrix}' + Array.from({length: 20}, (_, k) => `m_{${k}}^{2}`).join('&') + '\\end{pmatrix}=ENDMAT$$', '', '$$a+b=c$$', '', '|' + Array.from({length: cols}, (_, k) => ` 欄${k} |`).join(''), '|' + '---|'.repeat(cols), ...Array.from({length: 40}, (_, r) => '|' + Array.from({length: cols}, (_, k) => k ? ` 2026/12/${10 + k} |` : ` 列${r} |`).join('')), '', '```python', 'x = "' + 'long '.repeat(40) + 'ENDCODE"', '```', '', '<details><summary>解答</summary>', '', '藏起來的解答', '', '</details>', '', '- [x] 做完', '- [ ] 沒做', '', '> 引用', '', ...Array.from({length: 30}, (_, k) => `## 第 ${k} 節\n\n${'內容文字。'.repeat(30)}\n`), '最後一行'].join('\n');
+      await a.addInitScript(() => { window.calls = 0; window.print = () => { window.calls++; if (!window.dead) dispatchEvent(new Event('beforeprint')); }; });
+      await a.goto(U); await a.waitForFunction(() => document.querySelector('#who').textContent); await a.evaluate(async doc => fetch('/api/docs', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name: '期末 報告.md', text: doc, folder: '大二', commit: true})}), doc); await a.reload(); await a.waitForSelector('#cloud .folder', {state: 'attached'});
+      if (phone) { await a.click('#menu'); await a.waitForTimeout(300); } await a.click('#cloud .fname'); await a.click('#cloud .open'); await a.waitForSelector('article h1'); await a.waitForTimeout(300); await shot('bar', a); await menu(); await shot('menu', a);
+      const [d] = await Promise.all([a.waitForEvent('download'), a.click('#down')]); P('下載檔名 ' + d.suggestedFilename(), d.suggestedFilename() === '期末 報告.md'); P('下載內容一字不差', fs.readFileSync(await d.path(), 'utf8') === doc); P('不溢出', await wide(a));
+      await menu(); await a.click('#src'); await a.waitForSelector('#raw'); await menu(); await a.click('#pdf'); await a.waitForFunction(() => window.calls === 1); P('正在看原始碼也印排版', !await a.locator('#raw').count()); P('PDF 檔名用文件名稱', await a.title() === '期末 報告'); await a.waitForTimeout(1400); P('能印就不說話', !/不能存/.test(await a.textContent('#say')));
+      // 深色模式也要印成白底；瀏覽器自己的頁首頁尾（網址）不要跑出來
+      await a.emulateMedia({colorScheme: 'dark'}); const F = `${shots || T}/${n}.pdf`; await a.pdf({path: F, preferCSSPageSize: true, printBackground: true, displayHeaderFooter: true}); const txt = X('pdftotext', ['-layout', F, '-']).toString(), info = X('pdfinfo', [F]).toString(), pages1 = +/Pages:\s+(\d+)/.exec(info)[1], flat = txt.replace(/\s+/g, '');
+      P('A4，整份都印出來 ' + pages1 + ' 頁', /A4/.test(info) && pages1 > 3 && flat.includes('最後一行') && flat.includes('第29節')); P('展開的內容、長程式碼都在', flat.includes('藏起來的解答') && flat.includes('ENDCODE')); P('公式沒被切掉', flat.includes('ENDTAG') && flat.includes('ENDMAT')); P('不印選單和按鈕', !/搜尋所有檔案|我的文件|複製|屬性不印|分享|編輯/.test(txt)); P('有頁碼', flat.includes('1/' + pages1)); P('不印網址', !/localhost/.test(txt)); P('短的欄位沒折行', /列39 +2026/.test(txt)); P('表格沒斷字', (txt.match(/2026\/12\/18/g) || []).length === 40);
+      const box = X('pdftotext', ['-bbox', F, '-']).toString(), xs = [...box.matchAll(/xMin="([\d.]+)".*?xMax="([\d.]+)"/g)]; P('沒有東西超出紙邊 ' + Math.max(...xs.map(m => +m[2])).toFixed(0), xs.every(m => +m[1] > 40 && +m[2] < 595 - 40)); await a.emulateMedia({colorScheme: 'light'}); await a.waitForTimeout(100); P('印完畫面照舊', await a.isVisible('#edit'));
+      await a.evaluate(() => { window.dead = true; }); await menu(); await a.click('#pdf'); await a.waitForFunction(() => /不能存 PDF/.test(document.querySelector('#say').textContent)); P('不能印的瀏覽器會講', true);
+      await a.click('#edit'); await a.pdf({path: T + '/e.pdf', preferCSSPageSize: true}); const e = X('pdftotext', [T + '/e.pdf', '-']).toString(); P('編輯中按 Ctrl+P 也乾淨', e.includes('最後一行') && !/儲存|加一列/.test(e)); await a.click('#ms'); await a.waitForSelector('#ed:visible'); await a.pdf({path: T + '/s.pdf', preferCSSPageSize: true}); P('原始碼模式印排版那邊', X('pdftotext', [T + '/s.pdf', '-']).toString().includes('最後一行')); await a.click('#done');
+      // 沒登入貼上的、別人分享的也能用
+      const c = await user('bob'); await c.goto(U); await c.fill('#text', '# 沒登入\n\n內容'); await c.click('#ok'); await c.waitForSelector('article h1'); if (phone) await c.click('#more'); const [g] = await Promise.all([c.waitForEvent('download'), c.click('#down')]); P('沒登入也能下載', g.suggestedFilename() === '沒登入.md');
+      await a.click('#share'); await a.click('#son'); await a.waitForSelector('#surl:visible'); await c.goto(await a.inputValue('#slink')); await c.waitForSelector('article h1'); if (phone) await c.click('#more'); P('分享頁也有', await c.isVisible('#down') && await c.isVisible('#pdf')); await shot('shared', c);
+    } catch (e) { ok(n + ' ' + e.stack.slice(0, 600), false); if (shots) for (const [i, y] of pages.entries()) await y.screenshot({path: `${shots}/${n}-FAIL${i}.png`}).catch(() => {}); } finally { srv.kill(); fs.rmSync(T, {recursive: true}); }
+  };
+  await Promise.all([run('phone', '8017', devices['iPhone 13']), run('pc', '8018', {viewport: {width: 1280, height: 800}})]);
+  await b.close(); sso.close(); console.log(fails ? fails + ' 項失敗' : '全部通過'); process.exit(fails ? 1 : 0);
+})();
