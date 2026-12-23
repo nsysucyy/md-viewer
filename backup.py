@@ -29,7 +29,7 @@ def backup(repo, remote, env=None):
         if not stamp:
             raise RuntimeError("版本紀錄是空的，不覆蓋備份")
         run(*g, "hash-object", "-t", "tree", "-w", "/dev/null")
-        ref = run(*g, "-c", "user.name=md.on4g.org", "-c", "user.email=noreply@md.on4g.org", "commit-tree", EMPTY, "-m", "目前沒有文件").stdout.strip()
+        ref = run(*g, "-c", "user.name=md.onlte.com", "-c", "user.email=noreply@md.onlte.com", "commit-tree", EMPTY, "-m", "目前沒有文件").stdout.strip()
     r = run(*g, "push", "--porcelain", *(["--force"] if stamp else []), remote, ref + ":refs/heads/main", env=env)
     if r.returncode:
         why = "GitHub 上的歷史和這裡對不上，沒有覆蓋" if "non-fast-forward" in r.stdout or "fetch first" in r.stdout else (r.stderr or r.stdout)[-400:]

@@ -8,7 +8,7 @@ from pathlib import Path
 
 MAX_DOCS, IDLE, MAX_ASKS, MAX_FOLDERS = 500, 600, 50, 200
 ENV = {"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": "/nonexistent", "LC_ALL": "C.UTF-8", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
-WHO = "md.on4g.org <noreply@md.on4g.org>"
+WHO = "md.onlte.com <noreply@md.onlte.com>"
 
 
 class Err(Exception):

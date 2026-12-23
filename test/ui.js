@@ -18,7 +18,7 @@ const srv = spawn('python3', [path.join(__dirname, '../serve.py')], {stdio: 'inh
     p.on('console', m => /Content Security/.test(m.text()) && ok(n + ' ' + m.text(), false));
     p.on('dialog', d => d.accept());
     if (!shots) await c.route(/googleapis|gstatic/, r => r.abort());
-    await c.route(/sso\.on4g\.org/, async r => { await c.addCookies([{name: 'on4g_sso', value: n, url: U}]); r.fulfill({status: 302, headers: {location: new URL(r.request().url()).searchParams.get('redirect')}}); });
+    await c.route(/sso\.onlte\.com/, async r => { await c.addCookies([{name: 'on4g_sso', value: n, url: U}]); r.fulfill({status: 302, headers: {location: new URL(r.request().url()).searchParams.get('redirect')}}); });
     const wide = () => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('main').scrollWidth <= document.querySelector('main').clientWidth);
     await p.goto(U); await p.waitForSelector('#login:visible'); P('一進來是貼上框', await p.isVisible('#text')); P('首頁不溢出', await wide()); await shot('start');
     await p.fill('#text', '# 貼上的\n<img src=x onerror="window.pwn=1"><a href="javascript:pwn=1">j</a>\n\n正文'); await p.click('#ok');

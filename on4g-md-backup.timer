@@ -1,5 +1,5 @@
 [Unit]
-Description=md.on4g.org 文件備份排程
+Description=md.onlte.com 文件備份排程
 
 [Timer]
 OnCalendar=*-*-* 04:43

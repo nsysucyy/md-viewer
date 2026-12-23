@@ -9,7 +9,7 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
 E = os.environ.get
-SITE = "https://md.on4g.org/"
+SITE = "https://md.onlte.com/"
 
 
 def load(box):
@@ -49,8 +49,8 @@ def compose(items):
 
 def send(subject, text, body):
     m = EmailMessage()
-    m["Subject"], m["From"], m["To"] = subject, f"Markdown 瀏覽器 <{E('HEALTH_FROM', 'health@on4g.org')}>", E("HEALTH_TO", "admin@on4g.org")
-    m["Date"], m["Message-ID"] = formatdate(localtime=True), make_msgid(domain="on4g.org")
+    m["Subject"], m["From"], m["To"] = subject, f"Markdown 瀏覽器 <{E('HEALTH_FROM', 'health@onlte.com')}>", E("HEALTH_TO", "admin@onlte.com")
+    m["Date"], m["Message-ID"] = formatdate(localtime=True), make_msgid(domain="onlte.com")
     m.set_content(text)
     m.add_alternative(body, subtype="html")
     host, _, port = E("HEALTH_SMTP", "192.168.8.200:465").partition(":")

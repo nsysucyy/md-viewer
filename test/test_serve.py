@@ -57,7 +57,7 @@ class T(unittest.TestCase):
         self.assertEqual(call("DELETE", p, "amy", {})[0], 200); self.assertEqual(call("GET", p, "amy")[0], 404)
 
     def test_cross_origin(self):
-        for kw in ({"origin": "https://fate.on4g.org"}, {"ctype": "text/plain"}):
+        for kw in ({"origin": "https://fate.onlte.com"}, {"ctype": "text/plain"}):
             self.assertEqual(call("POST", "/api/docs", "amy", self.D, **kw)[0], 403)
         self.assertEqual(call("DELETE", "/api/docs/" + "a" * 16, "amy")[0], 403)
 
@@ -231,7 +231,7 @@ class T(unittest.TestCase):
         try:
             self.assertEqual(run(), 0); self.assertEqual(mails, []); send("ivy", "二", "錯字<img src=x>"); send("ivy", "三", "錯字<img src=x>"); send("joe", "四")
             self.assertEqual(notify.run(str(box), lambda *a: 1 / 0), 1); self.assertEqual(len(list(box.iterdir())), 2); run(); self.assertEqual(len(mails), 1)
-            s, t, h = mails[0]; self.assertEqual(s, "有 2 個修改建議等你看"); self.assertIn("ivy 提出修改：公告 <b>.md", t); self.assertIn("https://md.on4g.org/?doc=" + d["id"], t); self.assertNotIn("<img", h); self.assertNotIn("<b>", h); self.assertEqual(list(box.iterdir()), [])
+            s, t, h = mails[0]; self.assertEqual(s, "有 2 個修改建議等你看"); self.assertIn("ivy 提出修改：公告 <b>.md", t); self.assertIn("https://md.onlte.com/?doc=" + d["id"], t); self.assertNotIn("<img", h); self.assertNotIn("<b>", h); self.assertEqual(list(box.iterdir()), [])
             send("ivy", "五"); run(); self.assertEqual(len(mails), 1); st.run("UPDATE asks SET told=told-4000"); send("ivy", "六"); run(); self.assertIn("又改了一次", mails[1][1]); self.assertEqual(mails[1][0], "ivy 想修改「公告 <b>.md」")
             send("kim", "七"); call("DELETE", u, "kim", {}); self.assertEqual(run(), 0); self.assertEqual(len(mails), 2)  # 還沒寄就撤回
             (box / "x.json").write_text("{"); (box / "y.json").symlink_to("/etc/passwd"); run(); self.assertEqual((len(mails), list(box.iterdir())), (2, []))

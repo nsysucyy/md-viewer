@@ -17,7 +17,7 @@ const SAMPLE = {path: '使用說明.md', text: `# 使用說明
 
 ## 編輯和存檔
 
-按 **編輯** 會請你用 on4g 帳號登入，之後點哪裡就改哪裡。你沒動過的段落，原始碼會原封不動。
+按 **編輯** 會請你用 onlte 帳號登入，之後點哪裡就改哪裡。你沒動過的段落，原始碼會原封不動。
 
 - 行首打 \`#\`、\`-\`、\`1.\`、\`[]\`、\`>\` 再按空白鍵，會變成標題、清單、待辦、引用
 - 選取文字再按工具列，可以加粗體、連結、程式碼
@@ -351,7 +351,7 @@ async function api(method, path = '', data, root = '/api/docs') {
 }
 function login() {
   if (!save() && !confirm('內容太大，登入回來後要重新打開檔案。要繼續嗎？')) { editing = false; return render(); }
-  going = true; location.href = 'https://sso.on4g.org/?redirect=' + encodeURIComponent(location.origin + (shared ? '/s/' + shared : '/'));
+  going = true; location.href = 'https://sso.onlte.com/?redirect=' + encodeURIComponent(location.origin + (shared ? '/s/' + shared : '/'));
 }
 let going = false, late;
 $('#login').onclick = login;
@@ -853,7 +853,7 @@ async function start() {
   try {
     const r = await fetch('/api/me'); if (!r.ok) throw Error('登入服務暫時連不上，還是可以貼上來看');
     me = (await r.json()).user; if (want && me) history.replaceState(null, '', '/');
-    if (want && !me) { save(); going = true; location.href = 'https://sso.on4g.org/?redirect=' + encodeURIComponent(location.origin + '/?doc=' + want); return; }
+    if (want && !me) { save(); going = true; location.href = 'https://sso.onlte.com/?redirect=' + encodeURIComponent(location.origin + '/?doc=' + want); return; }
     if (me) {
       if (owner !== me) { cloud = []; opened.clear(); } // 換人登入：不顯示上一位的草稿
       owner = me;

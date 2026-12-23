@@ -75,7 +75,7 @@ const srv = spawn('python3', [path.join(__dirname, '../serve.py')], {env: {...pr
   await run('插入公式', 'a b\n', async () => { await at('a '); await cmd('math'); await p.fill('#bm', '\\frac{1}{2}'); eq('公式預覽', await p.locator('#bshow .mfrac').count(), 1); await p.click('#bok'); }, 'a $\\frac{1}{2}$b\n');
   await run('改公式', '前 $x$ 後\n', async () => { await p.click('article .math'); await p.fill('#bm', 'y'); await p.click('#bok'); }, '前 $y$ 後\n');
   await run('獨立公式', 'a\n\nb\n', async () => { await at('a'); await cmd('math'); await p.fill('#bm', 'E=mc^2'); await p.check('#bbig'); await p.click('#bok'); }, 'a\n\n$$\nE=mc^2\n$$\n\nb\n');
-  await run('連結', 'go here\n', async () => { await at('here', 'sel'); await key('Control+k'); await p.fill('#b1', 'on4g.org'); await p.click('#bok'); }, 'go [here](https://on4g.org)\n');
+  await run('連結', 'go here\n', async () => { await at('here', 'sel'); await key('Control+k'); await p.fill('#b1', 'onlte.com'); await p.click('#bok'); }, 'go [here](https://onlte.com)\n');
   await run('改連結', '[a](http://x.y) b\n', async () => { await at('a'); await cmd('link'); await p.fill('#b1', '中 文.md'); await p.click('#bok'); }, '[a](<中 文.md>) b\n');
   await run('擋 javascript 連結', 'here\n', async () => { await at('here', 'sel'); await cmd('link'); await p.fill('#b1', 'javascript:alert(1)'); await p.click('#bok'); await p.click('#bno'); }, 'here\n');
   await run('表格', 'a\n\nb\n', async () => { await at('a'); await cmd('table'); await type('H'); await key('Tab'); await key('Tab'); await key('Tab'); await type('x|y'); await cmd('row'); await type('2'); await cmd('delcol'); }, 'a\n\n| 標題2 | 標題3 |\n| --- | --- |\n|  |  |\n|  |  |\n|  |  |\n\nb\n');

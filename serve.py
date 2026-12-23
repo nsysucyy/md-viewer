@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""md.on4g.org：Markdown 瀏覽器。看不用登入；存檔／編輯要 SSO，每個人只碰得到自己的文件。
+"""md.onlte.com：Markdown 瀏覽器。看不用登入；存檔／編輯要 SSO，每個人只碰得到自己的文件。
 
 環境變數：MD_BIND、MD_PORT、MD_DB、MD_ORIGIN（寫入時比對 Origin）、MD_NOTIFY_OWNER（有人提修改時要寄信通知的帳號）、SSO_ME_URL
 """
@@ -11,7 +11,7 @@ from pathlib import Path
 from store import Err, Store
 
 E = os.environ.get
-ORIGIN = E("MD_ORIGIN", "https://md.on4g.org")
+ORIGIN = E("MD_ORIGIN", "https://md.onlte.com")
 SSO_ME = E("SSO_ME_URL", "http://192.168.8.1:8088/api/internal/sso-me")
 DB = E("MD_DB", "/var/lib/on4g-md/md.sqlite")
 PUBLIC = Path(__file__).resolve().parent / "public"
@@ -92,7 +92,7 @@ class H(BaseHTTPRequestHandler):
         self.reply(code, json.dumps(obj, ensure_ascii=False).encode(), "application/json")
 
     def body(self):
-        # 其他 *.on4g.org 也算同站，cookie 會跟著送，所以一定要比對 Origin
+        # 其他 *.onlte.com 也算同站，cookie 會跟著送，所以一定要比對 Origin
         if self.headers.get("Origin") != ORIGIN or self.headers.get_content_type() != "application/json":
             raise Err(403, "來源不允許")
         try:

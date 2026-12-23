@@ -1,5 +1,5 @@
 [Unit]
-Description=md.on4g.org 有人提出修改時寄信通知
+Description=md.onlte.com 有人提出修改時寄信通知
 After=network-online.target
 ConditionPathExistsGlob=/var/lib/private/on4g-md/outbox/*.json
 

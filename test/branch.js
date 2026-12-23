@@ -11,7 +11,7 @@ const sso = require('http').createServer((q, r) => { const u = /on4g_sso=(\w+)/.
       await new Promise(r => setTimeout(r, 1200));
       const P = (m, v) => ok(n + ' ' + m, v), user = async (name, inside) => {
         const c = await b.newContext(o); c.setDefaultTimeout(9000); if (inside) await c.addCookies([{name: 'on4g_sso', value: name, url: U}]); if (!shots) await c.route(/googleapis|gstatic/, r => r.abort());
-        await c.route(/sso\.on4g\.org/, async r => { await c.addCookies([{name: 'on4g_sso', value: name, url: U}]); r.fulfill({status: 302, headers: {location: new URL(r.request().url()).searchParams.get('redirect')}}); });
+        await c.route(/sso\.onlte\.com/, async r => { await c.addCookies([{name: 'on4g_sso', value: name, url: U}]); r.fulfill({status: 302, headers: {location: new URL(r.request().url()).searchParams.get('redirect')}}); });
         const p = await c.newPage(); pages.push(p); p.on('pageerror', e => P(name + ' pageerror ' + e.message, false)); p.on('console', m => /Content Security/.test(m.text()) && P(m.text(), false)); p.on('dialog', d => d.accept()); return p; };
       const shot = (s, q) => shots && q.waitForTimeout(250).then(() => q.screenshot({path: `${shots}/${n}-${s}.png`})), wide = q => q.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
       const type = async (q, text, s) => { await q.click(`article p:has-text("${text}")`); await q.keyboard.press('End'); await q.keyboard.type(s); }, art = q => q.textContent('article');
