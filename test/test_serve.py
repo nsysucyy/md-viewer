@@ -1,5 +1,5 @@
 """python3 md/test/test_serve.py：用假的 SSO 測 API 權限、Origin、版本衝突、限制。"""
-import http.client, json, os, sqlite3, subprocess, sys, tempfile, threading, time, unittest
+import http.client, json, os, re, sqlite3, subprocess, sys, tempfile, threading, time, unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -300,6 +300,8 @@ class T(unittest.TestCase):
         self.assertEqual(call("GET", "/../serve.py")[0], 404)
         _, b, h = call("GET", "/"); self.assertNotIn(b"{v}", b); self.assertIn("script-src 'self';", h["Content-Security-Policy"])
         self.assertEqual(call("POST", "/", None, {})[0], 405)
+        for rel, typ in (("icon", "image/svg+xml"), ("apple-touch-icon", "image/png")):
+            href = re.search(rf'<link rel="{rel}"[^>]*href="([^"]+)"', b.decode()).group(1); s, _, h = call("GET", href); self.assertEqual((s, h["Content-Type"].split(";")[0]), (200, typ))
 
 
 unittest.main()
