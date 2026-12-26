@@ -1,54 +1,79 @@
-# md.onlte.com：Markdown 瀏覽器
+# Markdown 瀏覽器
 
-一進去就能貼 Markdown 原始碼看排版，也能開檔案、資料夾或拖放，都不用登入。按「編輯」走 onlte SSO，直接在排版上改，存在自己的「我的文件」。
+把 Markdown 貼上去，馬上排好版。登入後可以直接在排版上改，不用看原始碼。
 
-- `serve.py`：只用 Python 標準函式庫。靜態頁＋`/api/me`、`/api/docs`，資料在 sqlite，每次查詢都限定 owner。
-- `public/app.js`：開檔、清單、登入存檔。`editor.js`：排版編輯器（contenteditable，不靠大型框架）。`math.js`：LaTeX 語法與 KaTeX。
-- 函式庫放本機 `vendor/`：marked 18.4.0、DOMPurify 3.5.1、highlight.js 11.12.0、KaTeX 0.19.1（只留 woff2 字型）、turndown 7.2.5。
-- `store.py`：文件儲存。sqlite 放目前內容、順序和索引；每個帳號一個 git bare repo（`repos/<帳號雜湊>.git`）放每一版內容。
-  - 停筆 3 秒只存草稿（`docs.text`）；按「儲存」、按「完成」或停筆 10 分鐘才 commit 成一版。
-  - 兩邊都改過用 `git merge-file` 三方合併，同一段都改才問人。
-  - `versions` 表記著每一版的 blob，repo 隨時能重建；「永久刪除」就是拿掉那份文件的紀錄後整個重建，舊內容不會留在 git 裡。但 `deploy.sh` 換版前的備份（NUC `/root/on4g-md-backup`）裡還會有，直到輪替掉。
-  - 修改建議（像 merge request，`asks` 表）：連結要另外開放才有，提的人要登入；每人每份同時一個，再送就是更新。作者按合併才會動到文件，用三方合併，合併前後各記一版。沒採用的內容會留著，可以回頭看、之後改成合併（`closed` → `merged`）；合併的看版本紀錄；撤回的只留一筆狀態、清掉內容；永久刪除文件時全部清掉。文件作者的帳號名稱不會告訴對方。
-  - 版本紀錄左邊是分支圖（`app.js` 的 `hlist`／`graph`）：綠色主線是每一版，別人的修改從當時那一版（`asks.seq`）岔出去，合併後接回 `asks.merged` 那一版。
-  - 分支（`docs.up*` 欄位）：分支就是「我的文件」裡的一份，記著原文是誰、上次對齊時的內容（`up_text`，三方合併的底）。拉最新＝原文合進分支；合併回去＝自己的直接合、別人的走 `asks`。合併後底改成「送出去的那份」，所以可以反覆拉、反覆合。
-    - 從分享連結開的分支只認當初那個連結（`up_token`）：收回或過期就拉不到、也送不回去，重開新連結不會自動接上。分支本身留著。
-    - 送給別人時不能拿著自己的鎖去等對方的鎖（兩人互送會卡死，`test_branch` 有測）。
-  - 圖片：內文寫 `/img/<24 碼>.<副檔名>`，剛好也是備份 repo 裡的路徑。`blobs` 是內容，`pics` 是誰看得到（`saved`＝已在這個人的 repo）。自己的走 `/img/…`（要登入），分享頁走 `/s/<token>/img/…`（只給最後儲存的版本裡有的圖，收回就 404）。提修改、開分支、拉更新時用 `lend()` 讓對方也看得到。瀏覽器先縮小再傳（canvas 重畫，拍攝地點會不見），伺服器看內容判斷格式、不收 SVG。沒用到的圖過一天清掉，永久刪除文件時一起刪。
-  - 資料夾（`docs.folder`＋`folders` 表）：名稱裡的斜線只是名字的一部分。換資料夾不改 `rev`、不算新版本，但 git 裡的檔案會跟著搬（`versions.moved=1`，版本紀錄和分享都跳過這種），所以備份 repo 也照資料夾分。刪資料夾只會把文件移出來。
-  - `notify.py`＋`on4g-md-notify.timer`：有人對 `MD_NOTIFY_OWNER` 的文件提修改時，5 分鐘內寄一封信（合併多個；同一個建議一小時內再改不重寄）。網站只把文字寫進 `outbox/`，密碼和收件人在 root 那邊讀 `/etc/on4g-health.env`。
-  - `backup.py`＋`on4g-md-backup.timer`：每天 04:43 把一個帳號的 repo 推到私人 GitHub repo（帳號和 repo 名寫在 NUC `/etc/on4g-md-backup.env`，金鑰 `/etc/on4g-md-backup.key` 是只能寫那個 repo 的 deploy key）。repo 變公開就不推；歷史對不上時，只有永久刪除後（`rebuilt` 標記）才會蓋掉遠端。還原：clone 下來就是一份份 .md。
-  - 分享連結 `/s/<token>` 預設沒有；只給最後一版，不給草稿、歷史、帳號名稱；刪除文件就失效，救回來也不會自動恢復。
-- **編輯器原則**：每個最上層區塊記著自己的原始碼，畫面沒變就原樣寫回，只有改過的區塊才用 turndown 重轉。含 HTML 標籤的區塊鎖住，只能在原始碼模式改。
-- 靜態檔的 `?v=` 由伺服器依內容雜湊產生，改版不用手動加號碼。
+**[md.onlte.com](https://md.onlte.com)**：看排版不用登入，手機和電腦都能用。
 
-## 不能放掉的規則
+<p>
+  <img src="docs/img/paste.webp" width="49%" alt="首頁：一張綠色稿紙，貼上 Markdown 原始碼">
+  <img src="docs/img/read.webp" width="49%" alt="排好版的文件">
+</p>
 
-- 頁面與 SSO 同站，貼進來的 HTML 一律過 DOMPurify，CSP 不准 inline script。不要加 `unsafe-inline`。
-- 寫入 API 必須比對 `Origin`，因為其他 `*.onlte.com` 的請求也會帶 SSO cookie。
-- KaTeX 一定要用 `katex.render`（DOM 寫入），不要用 `renderToString`，否則 inline style 會被 CSP 擋掉。
-- 沒登入的內容只放 `sessionStorage`，不要改成 `localStorage`（使用者會用公用電腦）。
+## 特色
+
+**不用登入**
+- 貼上、開檔案、開整個資料夾，或直接拖進來。文件之間的連結和圖片都能用。
+- 表格、程式碼上色、LaTeX 公式。
+- 下載 `.md`、存成 PDF。
+- 內容只留在這個分頁，不會上傳，關掉就清掉。
+
+**登入後**
+- 直接在排版上編輯。沒動過的段落，原始碼會原封不動。
+- 每次儲存都是一個版本，可以看差別、隨時還原。
+- 兩台裝置同時改，不同段會自動合併，同一段才問你。
+- 分享連結，也可以開放別人提出修改，你同意才會合併。
+- 開分支改，再合併回去；資料夾、搜尋、貼上圖片。
+
+## 自己跑一份
+
+需要 Python 3 和 `git`，不用安裝套件：
+
+```bash
+mkdir -p data
+MD_BIND=127.0.0.1 MD_PORT=8007 MD_DB=data/md.sqlite MD_ORIGIN=http://127.0.0.1:8007 python3 serve.py
+```
+
+打開 <http://127.0.0.1:8007>，不用登入的功能都能用。
+
+| 變數 | 說明 |
+|---|---|
+| `MD_BIND`、`MD_PORT` | 要聽的位址和 port |
+| `MD_DB` | sqlite 檔案放哪。版本紀錄的 git 資料夾會放在它旁邊，**兩個要一起備份** |
+| `MD_ORIGIN` | 對外網址；寫入時會比對 |
+| `MD_NOTIFY_OWNER` | 有人對這個帳號的文件提修改時，寫一封通知（選填） |
+| `SSO_ME_URL` | 問「這個人是誰」的網址 |
+
+登入不是內建的。伺服器會拿訪客的 `on4g_sso` cookie 去問 `SSO_ME_URL`，對方要回這種 JSON：
+
+```json
+{ "authenticated": true, "username": "amy", "name": "Amy" }
+```
+
+要接自己的登入服務，做一個這樣的網址就行；前端的登入連結寫死在程式裡，搜尋 `sso.onlte.com` 換掉。`username` 是認人的依據，**刪掉的帳號名稱不要再給別人用**，不然會接到前一個人的資料。
+
+`deploy.sh`、`*.service`、`*.timer` 和 `*.config` 是 md.onlte.com 自己用的，裡面的主機和位址要換成你的。
 
 ## 測試
 
 ```bash
-python3 test/test_serve.py
-node test/ui.js
-node test/editor.js 任何真實的.md
-node test/cloud.js
-node test/asks.js
-node test/branch.js
+python3 test/test_serve.py        # 伺服器、版本、合併、權限
+node test/ui.js                   # 以下都用瀏覽器跑，需要 Playwright
+node test/editor.js 任何一份.md     # 編輯後原始碼不能走樣
+node test/cloud.js                # 儲存、草稿、版本
+node test/asks.js                 # 提出修改
+node test/branch.js               # 分支
 node test/folders.js
 node test/search.js
 node test/export.js
 node test/pics.js
 ```
 
-## 上線步驟
+## 想改東西
 
-1. `./deploy.sh`（NUC :8007，`on4g-md.service`）。
-2. Cloudflare 加 CNAME `md` → `onlte.com`，橘雲。
-3. 路由器：`md.onlte.com.config` 放到 `/tmp`，跑 `/root/zoraxy_safe_restart.sh /tmp/md.onlte.com.config`。
-4. 確認 `https://md.onlte.com`、SSO 來回、存檔，再加進官網 `/index` 目錄與更新日誌、status 監測、`docs/services.md`。
+檔案分工、儲存方式和不能放掉的安全規則：[`docs/development.md`](docs/development.md)
 
-要備份的資料：NUC `/var/lib/on4g-md/`。
+## 授權
+
+第三方函式庫都放在 `public/vendor/`，授權全文在 [`licenses/`](licenses/)：marked、KaTeX、turndown（MIT）、highlight.js（BSD-3-Clause）、DOMPurify（Apache-2.0 或 MPL-2.0）。
+
+本專案自己的程式碼還沒有指定授權。
