@@ -76,4 +76,4 @@ node test/pics.js
 
 第三方函式庫都放在 `public/vendor/`，授權全文在 [`licenses/`](licenses/)：marked、KaTeX、turndown（MIT）、highlight.js（BSD-3-Clause）、DOMPurify（Apache-2.0 或 MPL-2.0）。
 
-本專案自己的程式碼還沒有指定授權。
+本專案自己的程式碼是 [MIT](LICENSE)。
