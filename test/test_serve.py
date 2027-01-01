@@ -303,5 +303,8 @@ class T(unittest.TestCase):
         for rel, typ in (("icon", "image/svg+xml"), ("apple-touch-icon", "image/png")):
             href = re.search(rf'<link rel="{rel}"[^>]*href="([^"]+)"', b.decode()).group(1); s, _, h = call("GET", href); self.assertEqual((s, h["Content-Type"].split(";")[0]), (200, typ))
 
+        img = re.search(r'property="og:image" content="https://md\.onlte\.com(/og\.jpg\?v=[^"{]+)"', b.decode()).group(1); s, j, h = call("GET", img)
+        self.assertEqual((s, h["Content-Type"].split(";")[0], j[:2]), (200, "image/jpeg", b"\xff\xd8"))  # 貼到 LINE 的預覽圖
+
 
 unittest.main()
