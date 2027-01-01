@@ -51,8 +51,6 @@ MD_BIND=127.0.0.1 MD_PORT=8007 MD_DB=data/md.sqlite MD_ORIGIN=http://127.0.0.1:8
 
 要接自己的登入服務，做一個這樣的網址就行；前端的登入連結寫死在程式裡，搜尋 `sso.onlte.com` 換掉。`username` 是認人的依據，**刪掉的帳號名稱不要再給別人用**，不然會接到前一個人的資料。
 
-`deploy.sh`、`*.service`、`*.timer` 和 `*.config` 是 md.onlte.com 自己用的，裡面的主機和位址要換成你的。
-
 ## 測試
 
 ```bash

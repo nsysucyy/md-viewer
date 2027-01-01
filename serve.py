@@ -12,7 +12,7 @@ from store import MAX_PIC, PIC, Err, Store
 
 E = os.environ.get
 ORIGIN = E("MD_ORIGIN", "https://md.onlte.com")
-SSO_ME = E("SSO_ME_URL", "http://192.168.8.1:8088/api/internal/sso-me")
+SSO_ME = E("SSO_ME_URL", "http://127.0.0.1:8088/api/internal/sso-me")
 DB = E("MD_DB", "/var/lib/on4g-md/md.sqlite")
 PUBLIC = Path(__file__).resolve().parent / "public"
 MAX_TEXT, MAX_BODY = 2_000_000, 26_000_000  # JSON 跳脫後最多約 6 倍；合併時一次送兩份
@@ -309,6 +309,6 @@ def background():
 if __name__ == "__main__":
     store.init()
     threading.Thread(target=background, daemon=True).start()
-    a = (E("MD_BIND", "192.168.8.200"), int(E("MD_PORT", "8007")))
+    a = (E("MD_BIND", "127.0.0.1"), int(E("MD_PORT", "8007")))
     print("listening on %s:%d" % a, flush=True)
     ThreadingHTTPServer(a, H).serve_forever()

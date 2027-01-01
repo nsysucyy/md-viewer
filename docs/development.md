@@ -22,6 +22,8 @@
 - **編輯器原則**：每個最上層區塊記著自己的原始碼，畫面沒變就原樣寫回，只有改過的區塊才用 turndown 重轉。含 HTML 標籤的區塊鎖住，只能在原始碼模式改。
 - 靜態檔的 `?v=` 由伺服器依內容雜湊產生，改版不用手動加號碼。
 
+`*.timer`、`*.service` 是 md.onlte.com 主機上的 systemd 設定，不在這個 repo。自己架設時用 cron 或 systemd 定時跑 `notify.py`、`backup.py` 就行，要設的環境變數寫在兩支程式裡。
+
 ## 不能放掉的規則
 
 - 頁面與 SSO 同站，貼進來的 HTML 一律過 DOMPurify，CSP 不准 inline script。不要加 `unsafe-inline`。

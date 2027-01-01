@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """把網站放在 outbox/ 的「有人提出修改」合成一封信寄給管理員。由 on4g-md-notify.timer 執行。
 
-網站程式碰不到寄信密碼，也決定不了寄給誰：outbox 裡只有文字，收件人固定讀 /etc/on4g-health.env 的 HEALTH_TO。
+網站程式碰不到寄信密碼，也決定不了寄給誰：outbox 裡只有文字，收件人固定讀環境變數 HEALTH_TO。
 寄不出去就留著，下一次再寄。
 """
 import html, json, os, re, smtplib, ssl, sys
@@ -53,7 +53,7 @@ def send(subject, text, body):
     m["Date"], m["Message-ID"] = formatdate(localtime=True), make_msgid(domain="onlte.com")
     m.set_content(text)
     m.add_alternative(body, subtype="html")
-    host, _, port = E("HEALTH_SMTP", "192.168.8.200:465").partition(":")
+    host, _, port = E("HEALTH_SMTP", "127.0.0.1:465").partition(":")
     ctx = ssl.create_default_context()
     ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE  # 連自己這台的 Mailu，用 IP 連，憑證名稱對不上
     with smtplib.SMTP_SSL(host, int(port or 465), timeout=30, context=ctx) as s:

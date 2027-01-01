@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """每天把一個帳號的文件（git 版本紀錄）推到私人 GitHub repo。由 on4g-md-backup.timer 執行。
 
-環境變數（/etc/on4g-md-backup.env）：MD_BACKUP_OWNER 帳號、MD_BACKUP_REPO GitHub 的 owner/name
+環境變數：MD_BACKUP_OWNER 帳號、MD_BACKUP_REPO GitHub 的 owner/name
 金鑰：systemd LoadCredential 的 key，只能寫這一個 repo。
 """
 import os, subprocess, sys
