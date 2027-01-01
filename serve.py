@@ -16,7 +16,7 @@ SSO_ME = E("SSO_ME_URL", "http://127.0.0.1:8088/api/internal/sso-me")
 DB = E("MD_DB", "/var/lib/on4g-md/md.sqlite")
 PUBLIC = Path(__file__).resolve().parent / "public"
 MAX_TEXT, MAX_BODY = 2_000_000, 26_000_000  # JSON 跳脫後最多約 6 倍；合併時一次送兩份
-TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".txt": "text/plain", ".woff2": "font/woff2"}
+TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".txt": "text/plain", ".woff2": "font/woff2"}
 IMG = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; "
        "font-src 'self' https://fonts.gstatic.com; img-src 'self' https: data: blob:; connect-src 'self'; "
